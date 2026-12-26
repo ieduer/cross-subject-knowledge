@@ -179,7 +179,8 @@ class ValidationTests(unittest.TestCase):
         ok = ai_guard.validate_chat({"query": "q", "user_message": "m", "history": [item] * 6}, self.cfg)
         self.assertEqual(len(ok["history"]), 6)
         self.assertEqual(self.code(ai_guard.validate_chat, {"query": "q", "user_message": "m", "history": [item] * 7}), (413, "history_too_long"))
-        long_item = {"role": "assistant", "content": "x" * 1201}
+        self.assertEqual(len(ai_guard.validate_history([{"role": "assistant", "content": "x" * 20000}], self.cfg)[0]["content"]), 20000)
+        long_item = {"role": "assistant", "content": "x" * 20101}
         self.assertEqual(self.code(ai_guard.validate_chat, {"query": "q", "user_message": "m", "history": [long_item]}), (413, "history_too_long"))
         for bad in ("text", [{"role": "system", "content": "x"}], [{"role": "user", "content": 3}], ["x"]):
             self.assertEqual(self.code(ai_guard.validate_chat, {"query": "q", "user_message": "m", "history": bad}), (400, "bad_request"))
@@ -569,7 +570,7 @@ class GuardFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await tasks[1 - leaver])["answer"], "答案")
             self.assertEqual((upstream.calls, upstream.cancelled, upstream.completed), (1, 0, 1))
 
-    async def test_all_waiters_leave_upstream_cancelled_exactly_once(self):
+    async def test_last_disconnect_after_dispatch_keeps_the_bounded_attempt(self):
         upstream = FakeUpstream(block=True)
         guard = self.guard(upstream)
         gone = [asyncio.Event(), asyncio.Event()]
@@ -583,15 +584,18 @@ class GuardFlowTests(unittest.IsolatedAsyncioTestCase):
         gone[1].set()
         with self.assertRaises(AIGuardError):
             await tasks[1]
-        self.assertEqual(guard.inflight, {}, "removed synchronously on last-waiter exit")
+        self.assertEqual(len(guard.inflight), 1)
+        self.assertEqual(guard._active, 1)
+        upstream.release.set()
         await asyncio.sleep(0.01)
-        self.assertEqual((upstream.calls, upstream.cancelled, upstream.completed), (1, 1, 0))
+        self.assertEqual((upstream.calls, upstream.cancelled, upstream.completed), (1, 0, 1))
         self.assertEqual(guard._active, 0)
         self.assertFalse(guard._sem.locked())
         await guard.drain_logs()
-        self.assertEqual(self.logs[-1]["outcome"], "cancelled")
+        self.assertEqual(self.logs[-1]["outcome"], "ok")
+        self.assertTrue((await guard.handle("chat", self.FIELDS, "s", builder()))["cached"])
 
-    async def test_cancel_then_identical_request_makes_exactly_one_new_call(self):
+    async def test_cancel_then_identical_request_joins_dispatched_attempt(self):
         upstream = FakeUpstream(block=True)
         guard = self.guard(upstream)
         gone = asyncio.Event()
@@ -600,25 +604,31 @@ class GuardFlowTests(unittest.IsolatedAsyncioTestCase):
         gone.set()
         with self.assertRaises(AIGuardError):
             await first
-        # Arrives before the cancelled call has finished unwinding: it must not join the dying entry.
+        # The waiter cancelled. The dispatched attempt remains joinable.
         second = asyncio.ensure_future(guard.handle("chat", self.FIELDS, "s", builder()))
         third = asyncio.ensure_future(guard.handle("chat", self.FIELDS, "s", builder()))
         await asyncio.sleep(0.01)
         upstream.release.set()
         results = await asyncio.gather(second, third)
         self.assertEqual([r["answer"] for r in results], ["答案", "答案"])
-        self.assertEqual((upstream.calls, upstream.cancelled, upstream.completed), (2, 1, 1))
+        self.assertEqual((upstream.calls, upstream.cancelled, upstream.completed), (1, 0, 1))
 
-    async def test_waiter_task_cancellation_also_releases(self):
+    async def test_cancellation_before_dispatch_releases_without_cost(self):
         upstream = FakeUpstream(block=True)
         guard = self.guard(upstream)
-        task = asyncio.ensure_future(guard.handle("chat", self.FIELDS, "s", builder()))
-        await upstream.started.wait()
+        started = asyncio.Event()
+
+        async def during_retrieval():
+            started.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.ensure_future(guard.handle("chat", self.FIELDS, "s", during_retrieval))
+        await started.wait()
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
         await asyncio.sleep(0.01)
-        self.assertEqual((upstream.calls, upstream.cancelled), (1, 1))
+        self.assertEqual((upstream.calls, upstream.cancelled), (0, 0))
         self.assertEqual(guard.inflight, {})
 
     async def test_already_gone_request_starts_nothing(self):

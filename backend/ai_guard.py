@@ -62,9 +62,9 @@ _USER_MESSAGES = {
     "input_too_long": "输入内容过长，请缩短后再试。",
     "history_too_long": "对话历史过长，请开启新的对话。",
     "prompt_too_large": "本次检索证据过长，无法提交给 AI，请缩小检索范围。",
-    "ai_timeout": "AI 服务响应超时，请稍后手动重试。",
+    "ai_timeout": "AI 服务响应超时，未重复提交。",
     "ai_unreachable": "AI 服务暂时不可用，请稍后手动重试。",
-    "ai_upstream": "AI 服务暂时不可用，请稍后手动重试。",
+    "ai_upstream": "AI 服务暂时不可用，未重复提交。",
     "ai_oversize": "AI 服务返回内容异常，请稍后手动重试。",
     "ai_empty": "AI 服务没有返回内容，请稍后手动重试。",
     "cancelled": "请求已取消。",
@@ -139,12 +139,12 @@ class GuardConfig:
     session_ttl_sec: int = 1800
     cookie_secure: bool = True
     # Request caps.
-    max_body_bytes: int = 49152
+    max_body_bytes: int = 262144
     max_query_chars: int = 200
     max_message_chars: int = 800
     max_history_items: int = 6
-    max_history_item_chars: int = 1200
-    max_prompt_chars: int = 24000
+    max_history_item_chars: int = 20100
+    max_prompt_chars: int = 60000
     # Output caps.
     max_upstream_bytes: int = 262144
     max_answer_chars: int = 4000
@@ -186,12 +186,12 @@ class GuardConfig:
             trusted_proxies=_parse_networks(str(env.get("AI_TRUSTED_PROXIES", "127.0.0.0/8,::1/128"))),
             session_ttl_sec=_env_int(env, "AI_SESSION_TTL_SEC", 1800, lo=60, hi=86400),
             cookie_secure=str(env.get("AI_COOKIE_SECURE", "1")).strip() != "0",
-            max_body_bytes=_env_int(env, "AI_MAX_BODY_BYTES", 49152, lo=1024, hi=262144),
+            max_body_bytes=_env_int(env, "AI_MAX_BODY_BYTES", 262144, lo=1024, hi=262144),
             max_query_chars=_env_int(env, "AI_MAX_QUERY_CHARS", 200, lo=1, hi=200),
             max_message_chars=_env_int(env, "AI_MAX_MESSAGE_CHARS", 800, lo=1, hi=4000),
             max_history_items=_env_int(env, "AI_MAX_HISTORY_ITEMS", 6, lo=0, hi=12),
-            max_history_item_chars=_env_int(env, "AI_MAX_HISTORY_ITEM_CHARS", 1200, lo=1, hi=4000),
-            max_prompt_chars=_env_int(env, "AI_MAX_PROMPT_CHARS", 24000, lo=1000, hi=60000),
+            max_history_item_chars=_env_int(env, "AI_MAX_HISTORY_ITEM_CHARS", 20100, lo=1, hi=20100),
+            max_prompt_chars=_env_int(env, "AI_MAX_PROMPT_CHARS", 60000, lo=1000, hi=60000),
             max_upstream_bytes=_env_int(env, "AI_MAX_UPSTREAM_BYTES", 262144, lo=1024, hi=1048576),
             max_answer_chars=_env_int(env, "AI_MAX_ANSWER_CHARS", 4000, lo=100, hi=20000),
             rate_burst=_env_int(env, "AI_RATE_BURST", 5, lo=1, hi=100),
@@ -356,7 +356,8 @@ def validate_history(raw: Any, cfg: GuardConfig) -> list:
             raise AIGuardError(400, "bad_request")
         _reject_unencodable(content)
         content = content.strip()
-        if len(content) > cfg.max_history_item_chars:
+        limit = min(1200, cfg.max_history_item_chars) if role == "user" else cfg.max_history_item_chars
+        if len(content) > limit:
             raise AIGuardError(413, "history_too_long")
         if content:
             history.append({"role": role, "content": content})
@@ -761,11 +762,12 @@ class Built:
 
 
 class _Entry:
-    __slots__ = ("task", "waiters")
+    __slots__ = ("task", "waiters", "dispatched")
 
     def __init__(self):
         self.task: Optional[asyncio.Future] = None
         self.waiters = 0
+        self.dispatched = False
 
 
 class Guard:
@@ -788,6 +790,9 @@ class Guard:
         self.limiter = RateLimiter(cfg.rate_burst, cfg.rate_per_minute, clock=clock)
         self.session_limiter = RateLimiter(cfg.session_rate_burst, cfg.session_rate_per_minute, clock=clock)
         self.inflight: dict = {}
+        # Opaque lookup receipts point into existing in-flight work / response cache.
+        # They never hold the prompt, account, or a second copy of the answer.
+        self._receipts = OrderedDict()
         self._cache: "OrderedDict[str, tuple]" = OrderedDict()
         self._sem = asyncio.Semaphore(cfg.max_concurrent)
         self._queued = 0
@@ -900,10 +905,9 @@ class Guard:
             task.exception()  # mark retrieved; waiters read it through result()
 
     async def run_shared(self, key: str, factory: Callable[[], Awaitable[dict]], gone: Optional[asyncio.Event] = None) -> dict:
-        """Identical requests share one call. The call is cancelled only when
-        every waiter has left, and it is removed from the in-flight map
-        synchronously at that moment, so a later identical request starts a
-        fresh call instead of joining a dying one."""
+        """Before dispatch, the last waiter cancels queued work and retrieval.
+        After dispatch retain the slot and the single bounded attempt through
+        completion, including accounting, the answer cache and the log row."""
         if gone is not None and gone.is_set():
             self.counters["cancelled"] += 1
             raise AIGuardError(499, "cancelled")
@@ -924,7 +928,7 @@ class Guard:
                 return
             left = True
             entry.waiters -= 1
-            if entry.waiters <= 0 and not entry.task.done():
+            if entry.waiters <= 0 and not entry.dispatched and not entry.task.done():
                 if self.inflight.get(key) is entry:
                     del self.inflight[key]
                 entry.task.cancel()
@@ -943,6 +947,33 @@ class Guard:
             leave()
             if gone_task is not None:
                 gone_task.cancel()
+
+    def remember_receipt(self, subject: str, receipt: str, key: str) -> None:
+        if not isinstance(receipt, str) or not re.fullmatch(r"[0-9a-f]{32}", receipt):
+            raise AIGuardError(400, "bad_request")
+        ref = (self.subject_hash(subject), receipt)
+        if ref in self._receipts:
+            raise AIGuardError(409, "bad_request")
+        self._receipts[ref] = (self.clock() + 600, key)
+        while len(self._receipts) > 512:
+            self._receipts.popitem(last=False)
+
+    async def read_result(self, subject: str, receipt: str) -> dict:
+        """One passive read; a miss never calls handle, retrieval or a provider."""
+        ref = (self.subject_hash(subject), receipt)
+        expires, key = self._receipts.get(ref, (0, None))
+        if not key or expires <= self.clock():
+            raise AIGuardError(404, "not_found")
+        cached = self._cache_get(key)
+        if cached is not None:
+            return {**cached, "cached": True}
+        entry = self.inflight.get(key)
+        if entry is None:
+            raise AIGuardError(404, "not_found")
+        done, _ = await asyncio.wait({entry.task}, timeout=80)
+        if not done or entry.task.cancelled():
+            raise AIGuardError(404, "not_found")
+        return {**entry.task.result(), "cached": False}
 
     # -- the one paid path -------------------------------------------------
     async def handle(
@@ -990,6 +1021,9 @@ class Guard:
                 record["prompt_chars"] = len(built.prompt)
                 if len(built.prompt) > self.cfg.max_prompt_chars:
                     raise AIGuardError(413, "prompt_too_large")
+                entry = self.inflight.get(key)
+                if not entry or entry.task is not asyncio.current_task() or not entry.waiters:
+                    raise AIGuardError(499, "cancelled")
                 try:
                     self.budget.consume(
                         self.cfg.daily_budget,
@@ -1002,6 +1036,7 @@ class Guard:
                 finally:
                     self._status_budget = None
                 self.counters["upstream_calls"] += 1
+                entry.dispatched = True
                 record["upstream_called"] = True
                 # The upstream returns the answer text, or {"answer", "provider"} when it can say who answered.
                 raw = await (self._upstream(built.prompt, **built.upstream) if built.upstream else self._upstream(built.prompt))
@@ -1343,7 +1378,10 @@ def build_router(guard: Guard, builders: Mapping[str, Callable[[dict], Awaitable
             subject = subject_of(request)
             guard.require_session(request.cookies.get(SESSION_COOKIE), subject)
             guard.rate_limit(subject)
-            fields = validate(await read_capped_json(request, guard.cfg.max_body_bytes), guard.cfg)
+            payload = await read_capped_json(request, guard.cfg.max_body_bytes)
+            fields = validate(payload, guard.cfg)
+            if "receipt" in payload:
+                guard.remember_receipt(subject, payload["receipt"], dedup_key(kind, fields))
             gone = asyncio.Event()
             watcher = asyncio.ensure_future(_watch_disconnect(request, gone))
             try:
@@ -1364,6 +1402,21 @@ def build_router(guard: Guard, builders: Mapping[str, Callable[[dict], Awaitable
         except Exception:  # any unforeseen input: a clean 500 body, never a traceback to the client
             guard.counters["internal_error"] += 1
             return error_response(AIGuardError(500, "internal_error"))
+
+    @router.post("/api/ai/result")
+    async def ai_result(request: Request):
+        try:
+            guard.require_enabled()
+            guard.check_origin(request.headers.get("origin"), request.headers.get("sec-fetch-site"))
+            subject = subject_of(request)
+            guard.require_session(request.cookies.get(SESSION_COOKIE), subject)
+            guard.rate_limit(subject)
+            data = await read_capped_json(request, 256)
+            if not isinstance(data, dict) or not isinstance(data.get("receipt"), str):
+                raise AIGuardError(400, "bad_request")
+            return JSONResponse(await guard.read_result(subject, data["receipt"]), headers=no_store)
+        except AIGuardError as exc:
+            return error_response(exc)
 
     @router.post("/api/ai/session")
     async def ai_session(request: Request):

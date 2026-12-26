@@ -84,6 +84,35 @@ const el = {
     examShiciDetail: document.getElementById('exam-shici-detail'),
 };
 
+const dictDialog = window.SunDialog.attach('dict', el.chatInput, () => {
+    state.queryKey = '';
+    state.query = el.input.value = '';
+    state.chatRequest?.cancel();
+    state.chatRequest = null;
+    state.chatOfferReady = false;
+    state.chatHistory = [];
+    setChatPending(true);
+    renderChatMessages();
+});
+
+function dictReply(data) {
+    return { role: 'assistant', content: String(data.answer || 'AI 没有返回内容。') };
+}
+
+async function restoreDictChat() {
+    const queryKey = state.queryKey;
+    const topic = ['dict', state.query, tbStage, '', '', '', false];
+    setChatPending(true);
+    await dictDialog.ready;
+    if (!(await dictDialog.verify()) || queryKey !== state.queryKey || tbStage !== topic[2]) return;
+    const saved = dictDialog.open(topic);
+    const recovered = await dictDialog.recover(dictReply);
+    if (queryKey !== state.queryKey || tbStage !== topic[2]) return;
+    state.chatHistory = [...saved, ...recovered];
+    setChatPending(false);
+    renderChatMessages();
+}
+
 const suggestionButtons = Array.from(document.querySelectorAll('[data-dict-suggestion]'));
 const EXAM_MODE_TO_KIND = {
     'exam-xuci': 'xuci',
@@ -1125,6 +1154,16 @@ function setTbStage(stage) {
     const next = STAGES.includes(stage) ? stage : '';
     if (next === tbStage) return;
     tbStage = next;
+    if (state.query && state.chatOfferReady) {
+        state.queryKey = String(++state.searchSeq) + ':' + state.query;
+        state.chatRequest?.cancel();
+        state.chatRequest = null;
+        dictDialog.reset();
+        state.chatHistory = [];
+        el.chatInput.value = '';
+        renderChatMessages();
+        void restoreDictChat();
+    }
     if (state.query) history.replaceState({}, '', `/dict.html?q=${encodeURIComponent(state.query)}${tbStage ? `&stage=${encodeURIComponent(tbStage)}` : ''}`);
     renderTextbookResults(tbAllResults);
 }
@@ -1452,7 +1491,9 @@ function resetPanelsForSearch() {
     el.moeCount.textContent = '0';
     el.idiomCount.textContent = '0';
     el.gkCount.textContent = '0';
-    // A new lookup is a new conversation: abort the in-flight AI request, if any.
+    // Only an exact query and stage may restore the previous conversation.
+    dictDialog.reset();
+    el.chatInput.value = '';
     if (state.chatRequest) {
         state.chatRequest.cancel();
         state.chatRequest = null;
@@ -1473,12 +1514,13 @@ async function sendChatMessage(message, { silentUser = false, queryKey = state.q
     if (!userMessage || !state.query || state.chatInFlight || !window.SunAI) return;
     if (queryKey !== state.queryKey || expectedQuery !== state.query) return;
 
+    setChatPending(true);
+    if (!(await dictDialog.verify()) || queryKey !== state.queryKey) return;
     const historyForRequest = window.SunAI.boundedHistory(state.chatHistory);
-    const shownUserMessage = silentUser
-        ? `请系统梳理「${state.query}」的教材、词典${tbStage === '初中' ? '' : '与真题'}要点。`
-        : userMessage;
+    const ticket = dictDialog.begin('dict', userMessage);
+    el.chatInput.value = '';
     const pendingItem = { role: 'assistant', content: '思考中…', pending: true };
-    state.chatHistory.push({ role: 'user', content: shownUserMessage });
+    state.chatHistory.push({ role: 'user', content: userMessage });
     state.chatHistory.push(pendingItem);
 
     // The server rebuilds its own evidence from the headword; no context text is uploaded.
@@ -1486,6 +1528,7 @@ async function sendChatMessage(message, { silentUser = false, queryKey = state.q
         headword: state.query,
         user_message: userMessage,
         history: historyForRequest,
+        ...(ticket ? { receipt: ticket.receipt } : {}),
         ...(tbStage ? { phase: tbStage } : {}),
     });
     state.chatRequest = request;
@@ -1495,13 +1538,18 @@ async function sendChatMessage(message, { silentUser = false, queryKey = state.q
     let reply;
     try {
         const data = await request.promise;
-        reply = { role: 'assistant', content: String(data.answer || 'AI 没有返回内容。') };
+        if (!(await dictDialog.verify()) || queryKey !== state.queryKey) return;
+        reply = dictReply(data);
+        await dictDialog.commit(ticket, reply);
     } catch (error) {
+        if (queryKey !== state.queryKey) return;
+        const retry = window.SunDialog.canRetry(error);
+        if (retry) dictDialog.abandon(ticket);
         reply = {
             role: 'assistant',
             isError: true,
             content: error && error.cancelled ? error.message : `请求失败：${(error && error.message) || '未知错误'}`,
-            retry: { message: userMessage, silentUser },
+            retry: retry && { message: userMessage, silentUser },
         };
     }
     if (queryKey !== state.queryKey || expectedQuery !== state.query) return;
@@ -1597,8 +1645,7 @@ async function runSearch(initialQuery) {
         if (evidenceReady) {
             // Evidence is ready; AI stays idle until the user clicks the offer button or sends a question.
             state.chatOfferReady = true;
-            setChatPending(false);
-            renderChatMessages();
+            await restoreDictChat();
         } else {
             setChatPending(true);
         }
@@ -1712,7 +1759,6 @@ el.chatInput.maxLength = 800;
 el.chatSendBtn.addEventListener('click', () => {
     const message = el.chatInput.value.trim();
     if (!message) return;
-    el.chatInput.value = '';
     sendChatMessage(message);
 });
 
@@ -1837,6 +1883,12 @@ async function initializeDictPage() {
         runSearch(q);
     } else {
         updateModeVisibility();
+        await dictDialog.ready;
+        const topic = dictDialog.latest(tbStage);
+        if (topic && !state.query && !el.input.value && state.mode === 'lookup') {
+            tbStage = topic[2];
+            runSearch(topic[1]);
+        }
     }
 }
 

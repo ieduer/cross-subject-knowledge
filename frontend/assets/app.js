@@ -19,9 +19,8 @@ window._subjectMeta = {};
 // AI runs only on an explicit user action and only through this site's own server
 // (assets/ai-client.js → POST /api/chat). The browser never contacts a model gateway.
 const IMG_CDN = 'https://img.rdfzer.com';
-const DEFAULT_FRONTEND_VERSION = '2026.11.27-r52';
+const DEFAULT_FRONTEND_VERSION = '2026.12.26-r53';
 const FRONTEND_VERSION_FILE = '/assets/version.json';
-const AI_MEMORY_LIMIT = 12;
 const DOWNLOADABLE_LIBRARY_BOOKS = 316;
 let latestStats = null;
 let aiProviderLabel = 'Gemini';
@@ -41,6 +40,17 @@ const aiStarters = document.getElementById('ai-starters');
 const aiPanelQuery = document.getElementById('ai-panel-query');
 const aiFootnote = document.getElementById('ai-footnote');
 
+const searchDialog = window.SunDialog.attach('search', aiFollowupInput, () => {
+    resetAIConversation();
+    currentData = currentOverviewData = null;
+    currentQuery = searchInput.value = '';
+    aiPanel.classList.add('hidden');
+    resultsEl.replaceChildren();
+    evidenceSummaryEl.textContent = '';
+    relatedBarEl.replaceChildren();
+    queryAnalysisEl.replaceChildren();
+    document.body.classList.remove('has-search');
+});
 let aiConversation = [];
 let aiRequestPending = false;
 let aiPendingKind = '';
@@ -536,7 +546,7 @@ function renderAIConversation() {
     renderAIFootnote();
     const lastIndex = aiConversation.length - 1;
     let html = aiConversation.map((msg, index) => renderAIMessage(msg, index, index === lastIndex)).join('');
-    if (aiRequestPending) {
+    if (aiRequestPending && aiPendingKind !== 'search') {
         html += renderAIPending();
     } else if (!aiConversation.length && aiSearchStage === 'searching') {
         html = `<div class="ai-msg assistant pending"><div class="ai-msg-text"><span class="ai-dots" aria-hidden="true"></span>正在检索${escHtml(stageWords())}各科教材原文…</div></div>`;
@@ -588,6 +598,7 @@ function retryLastAIMessage() {
 function resetAIConversation() {
     // A new search is a new conversation: abort the in-flight request and
     // make sure its answer can never be rendered into the new one.
+    searchDialog.reset();
     aiConversationEpoch += 1;
     if (aiActiveRequest) {
         aiActiveRequest.cancel();
@@ -601,14 +612,6 @@ function resetAIConversation() {
     if (aiFollowupInput) aiFollowupInput.value = '';
     if (aiCopyBtn) aiCopyBtn.classList.add('hidden');
     renderAIStarters();
-}
-
-function trimAIConversation() {
-    if (aiConversation.length > AI_MEMORY_LIMIT) {
-        // Keep the overview: it is what later turns refer back to.
-        const head = aiConversation[0] && aiConversation[0].kind === 'overview' ? [aiConversation[0]] : [];
-        aiConversation = head.concat(aiConversation.slice(-(AI_MEMORY_LIMIT - head.length)));
-    }
 }
 
 function describeAIError(error, kind) {
@@ -649,44 +652,48 @@ function assistantReplyFrom(data, kind, userMessage) {
 // no fallback, no race, no automatic retry.
 async function runAIRequest(kind, userMessage = '') {
     if (!currentData || !currentQuery || aiRequestPending || !window.SunAI || !hasSearchResults()) return;
+    const epoch = aiConversationEpoch;
+    setAIBusy(true, kind);
+    if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
     let path = `${API}/api/overview`;
     let payload = buildOverviewPayload();
     let cleanMessage = '';
     if (kind !== 'overview') {
         cleanMessage = String(userMessage || '').trim();
-        if (!cleanMessage) return;
+        if (!cleanMessage) { setAIBusy(false); return; }
         const history = window.SunAI.boundedHistory(aiConversation);
         aiConversation.push({ role: 'user', content: cleanMessage });
-        trimAIConversation();
         if (aiFollowupInput) aiFollowupInput.value = '';
         path = `${API}/api/chat`;
         payload = buildAIServerPayload(cleanMessage, history);
     }
-    const epoch = aiConversationEpoch;
     const executionKey = getAIExecutionKey();
+    const ticket = searchDialog.begin(kind, cleanMessage);
+    if (ticket) payload.receipt = ticket.receipt;
 
     const request = window.SunAI.ask(path, payload);
     aiActiveRequest = request;
-    setAIBusy(true, kind);
     renderAIConversation();
 
     let reply = null;
     try {
         const data = await request.promise;
-        if (epoch !== aiConversationEpoch) return;
+        if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
         if (executionKey !== getAIExecutionKey()) {
             reply = { role: 'assistant', kind, isError: true, content: '检索范围已变化，本次回答未显示。', retry: { kind, userMessage: cleanMessage } };
         } else {
             reply = assistantReplyFrom(data, kind, cleanMessage);
+            await searchDialog.commit(ticket, reply);
         }
     } catch (e) {
         if (epoch !== aiConversationEpoch) return;
-        reply = { role: 'assistant', kind, isError: true, content: describeAIError(e, kind), retry: { kind, userMessage: cleanMessage } };
+        const retry = window.SunDialog.canRetry(e);
+        if (retry) searchDialog.abandon(ticket);
+        reply = { role: 'assistant', kind, isError: true, content: describeAIError(e, kind), retry: retry && { kind, userMessage: cleanMessage } };
     } finally {
         if (epoch === aiConversationEpoch) {
             if (aiActiveRequest === request) aiActiveRequest = null;
             if (reply) aiConversation.push(reply);
-            trimAIConversation();
             setAIBusy(false);
             renderAIConversation();
         }
@@ -815,7 +822,7 @@ async function loadBooks() {
 }
 
 // Load books on page load
-loadBooks();
+const booksReady = loadBooks();
 
 // Re-search when filters change
 filterSort.addEventListener('change', () => { if (currentQuery) doSearch(currentQuery); });
@@ -934,12 +941,14 @@ let currentData = null;
 let currentOverviewData = null;
 let currentSubjectFilter = null;
 
-async function doSearch(q, { subject = null } = {}) {
+async function doSearch(q, { subject = null, restore = false } = {}) {
     q = q.trim();
     if (!q) return;
     currentQuery = q;
     currentSubjectFilter = subject || null;
     resetAIConversation();
+    currentData = null;
+    setAIBusy(true, 'search');
     aiOverviewStage = stageFilter;
     renderAIStageNote();
     document.body.classList.add('has-search');
@@ -969,6 +978,8 @@ async function doSearch(q, { subject = null } = {}) {
     if (sort && sort !== 'relevance') params.set('sort', sort);
 
     if (filterImages.checked) params.set('has_images', 'true');
+    if (restore) params.set('restoring', 'true');
+    const topic = ['search', q, aiOverviewStage, currentSubjectFilter || '', scopeValue, sort, filterImages.checked];
 
     try {
         const res = await fetch(`${API}/api/search?${params}`);
@@ -983,9 +994,19 @@ async function doSearch(q, { subject = null } = {}) {
         setAISearchStage('');
         renderResults(currentData);
         if (hasSearchResults()) {
-            // The one AI request this search makes: the overview of what it found.
-            startSearchOverview();
+            await searchDialog.ready;
+            if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
+            const saved = searchDialog.open(topic);
+            const recovered = await searchDialog.recover(assistantReplyFrom);
+            if (epoch !== aiConversationEpoch) return;
+            aiConversation = [...saved, ...recovered];
+            setAIBusy(false);
+            renderAIConversation();
+            if (!restore && !aiConversation.length) {
+                startSearchOverview();
+            }
         } else if (aiPanel) {
+            setAIBusy(false);
             aiPanel.classList.add('hidden');
         }
         // Load related concepts
@@ -997,10 +1018,29 @@ async function doSearch(q, { subject = null } = {}) {
     } catch (e) {
         if (epoch !== aiConversationEpoch) return;
         setAISearchStage('');
+        setAIBusy(false);
         if (aiPanel) aiPanel.classList.add('hidden');
         resultsEl.innerHTML = `<div class="loading">搜索出错: ${escHtml(e.message)}</div>`;
     }
 }
+
+// Restore the exact scope without putting a private query in the URL,
+// recording another search, or starting an overview on a reload or sign-in.
+Promise.all([searchDialog.ready, booksReady]).then(() => {
+    const params = new URLSearchParams(location.search);
+    if (currentQuery || params.has('jks') || location.hash.includes('book=') || (params.has('view') && params.get('view') !== 'search')) return;
+    const topic = searchDialog.latest(stageFilter);
+    if (!topic || (searchInput.value && searchInput.value !== topic[1])) return;
+    const [, query, stage, subject, scope, sort, images] = topic;
+    filterScope.value = scope;
+    filterSort.value = sort;
+    if (filterScope.value !== scope || filterSort.value !== sort) return;
+    filterImages.checked = images;
+    stageFilter = stage;
+    renderStageSwitch();
+    searchInput.value = query;
+    doSearch(query, { subject, restore: true });
+});
 
 // ── Related Concepts ──────────────────────────────────────
 async function loadRelated(searchData, q) {

@@ -220,9 +220,6 @@ CHAT_STOPWORDS = {
     "综合", "综合解读", "解读", "突出", "跨学科", "联动", "整合", "对比", "比较",
     "展开", "展开讲讲", "梳理", "串联", "理解", "给出", "提出",
 }
-CHAT_HISTORY_MAX_MESSAGES = max(2, int(os.getenv("CHAT_HISTORY_MAX_MESSAGES", "6")))
-CHAT_HISTORY_TRUNCATED_CHARS = max(200, int(os.getenv("CHAT_HISTORY_TRUNCATED_CHARS", "600")))
-CHAT_HISTORY_FULL_TAIL_MESSAGES = max(2, int(os.getenv("CHAT_HISTORY_FULL_TAIL_MESSAGES", "4")))
 MATCH_PHRASE_MAX_WINDOW = max(2, int(os.getenv("MATCH_PHRASE_MAX_WINDOW", "6")))
 CHAT_BOOK_QUOTA_PER_BOOK = max(1, int(os.getenv("CHAT_BOOK_QUOTA_PER_BOOK", "2")))
 DICT_TEXTBOOK_RESPONSE_TEXT_LIMIT = max(240, int(os.getenv("DICT_TEXTBOOK_RESPONSE_TEXT_LIMIT", "900")))
@@ -2955,17 +2952,14 @@ def _load_dict_exam_questions(kind: str, headword: str) -> dict:
 
 
 def _format_chat_history_lines(history: list[dict] | None) -> list[str]:
-    recent_messages = list((history or [])[-CHAT_HISTORY_MAX_MESSAGES:])
-    full_tail_start = max(0, len(recent_messages) - CHAT_HISTORY_FULL_TAIL_MESSAGES)
+    # The guard has validated every item. Never cut an accepted question,
+    # quotation or prior answer mid-sentence to fit the prompt budget.
     history_lines = []
-    for idx, msg in enumerate(recent_messages):
+    for msg in history or []:
         role = "用户" if msg.get("role") == "user" else "助手"
         content = (msg.get("content") or "").strip()
-        if not content:
-            continue
-        if idx < full_tail_start and len(content) > CHAT_HISTORY_TRUNCATED_CHARS:
-            content = content[:CHAT_HISTORY_TRUNCATED_CHARS].rstrip() + "…"
-        history_lines.append(f"{role}: {content}")
+        if content:
+            history_lines.append(f"{role}: {content}")
     return history_lines
 
 
@@ -6854,6 +6848,7 @@ def search(
     has_images: bool = Query(False),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    restoring: bool = False,
 ):
     """Full-text search with concept-first parsing and full-textbook fallback."""
     con = get_db()
@@ -7054,14 +7049,15 @@ def search(
         elif scope_subject:
             scope_label = f"{scope_subject}·全部教材"
 
-        log_search(
-            q,
-            subject=subject or scope_subject,
-            book_key=book_key,
-            source=source or ("textbook" if book_key or scope_subject else None),
-            result_count=total,
-            phase=phase,
-        )
+        if not restoring:
+            log_search(
+                q,
+                subject=subject or scope_subject,
+                book_key=book_key,
+                source=source or ("textbook" if book_key or scope_subject else None),
+                result_count=total,
+                phase=phase,
+            )
 
         return {
             "query": q,

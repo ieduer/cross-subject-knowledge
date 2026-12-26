@@ -99,6 +99,41 @@ class HttpGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await h.session()).status_code, 503)
         self.assertEqual((await h.post("/api/chat", CHAT)).json()["code"], "AI_DISABLED")
 
+    async def test_result_read_never_generates_or_replays(self):
+        h = self.harness()
+        body = {"receipt": "a"*32}
+        self.assertEqual((await h.post("/api/ai/result", body)).status_code, 401)
+        await h.session()
+        self.assertEqual((await h.post("/api/ai/result", body)).status_code, 404)
+        self.assertFalse(h.build_calls)
+        result = await h.post("/api/chat", dict(CHAT, **body))
+        self.assertEqual(result.status_code, 200)
+        read = await h.post("/api/ai/result", body)
+        self.assertEqual(read.json()["answer"], result.json()["answer"])
+        self.assertEqual(read.headers["cache-control"], "no-store")
+        self.assertEqual((await h.post("/api/chat", dict(CHAT, **body))).status_code, 409)
+        with self.assertRaises(AIGuardError):
+            await h.guard.read_result("other", body["receipt"])
+        self.assertEqual((len(h.build_calls), h.upstream_calls), (1, 1))
+
+    async def test_result_joins_an_inflight_attempt_without_spending_again(self):
+        h = self.harness()
+        await h.session()
+        h.upstream_gate.clear()
+        body = {"receipt": "c"*32}
+        task = asyncio.create_task(h.post("/api/chat", dict(CHAT, **body)))
+        for _ in range(40):
+            if h.upstream_calls:
+                break
+            await asyncio.sleep(0.005)
+        self.assertEqual(h.upstream_calls, 1)
+        read = asyncio.create_task(h.post("/api/ai/result", body))
+        await asyncio.sleep(0.01)
+        self.assertFalse(read.done())
+        h.upstream_gate.set()
+        self.assertEqual((await read).json()["answer"], (await task).json()["answer"])
+        self.assertEqual((len(h.build_calls), h.upstream_calls), (1, 1))
+
     async def test_session_cookie_attributes(self):
         h = self.harness()
         response = await h.session()

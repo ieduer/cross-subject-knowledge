@@ -1,7 +1,12 @@
 {
-  "frontend_refactor_version": "2026.11.27-r52",
-  "updated_at": "2026-11-27",
+  "frontend_refactor_version": "2026.12.26-r53",
+  "updated_at": "2026-12-26",
   "history": [
+    {
+      "date": "2026-12-26",
+      "version": "2026.12.26-r53",
+      "summary": "登录后恢复教材检索和字词对话，保留出处与当前标签页草稿。断线后只查原请求的回答，不重新派发。"
+    },
     {
       "date": "2026-11-27",
       "version": "2026.11.27-r52",

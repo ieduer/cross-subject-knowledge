@@ -63,6 +63,7 @@ SOURCE_ASSETS = (
     "frontend/index.html",
     "frontend/dict.html",
     "frontend/assets/ai-client.js",
+    "frontend/assets/dialog.js",
     "frontend/assets/app.js",
     "frontend/assets/style.css",
     "frontend/assets/background-mx.jpg",

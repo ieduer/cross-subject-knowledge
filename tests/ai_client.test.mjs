@@ -110,7 +110,7 @@ test('429 message carries the wait', async () => {
     await assert.rejects(SunAI.ask('/api/chat', {}).promise, error => error.retryAfter === 12 && error.message.includes('12 秒'));
 });
 
-test('history sent is bounded in count and per-message length, without error/pending rows', () => {
+test('recent history retains complete long messages, without error/pending rows', () => {
     const { SunAI } = load(() => sessionOk());
     const messages = [];
     for (let i = 0; i < 20; i += 1) {
@@ -121,7 +121,7 @@ test('history sent is bounded in count and per-message length, without error/pen
     messages.push({ role: 'system', content: 'nope' });
     const history = SunAI.boundedHistory(messages);
     assert.equal(history.length, 6);
-    assert.ok(history.every(item => item.content.length <= 1200));
+    assert.ok(history.every(item => item.content.length >= 5000));
     assert.ok(history.every(item => Object.keys(item).join() === 'role,content'));
     assert.equal(history[5].content.startsWith('19:'), true);
     assert.deepEqual(JSON.parse(JSON.stringify(SunAI.boundedHistory(null))), []);

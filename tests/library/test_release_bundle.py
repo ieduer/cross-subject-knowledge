@@ -112,7 +112,7 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertTrue((self.stage / "frontend" / ref).is_file(), f"{page} references {ref}, which is not in the release")
                 checked += 1
         self.assertGreaterEqual(checked, 8)
-        for required in ("assets/library.js", "assets/library.css", "assets/ai-client.js"):
+        for required in ("assets/library.js", "assets/library.css", "assets/ai-client.js", "assets/dialog.js"):
             self.assertIn(required, self.local_refs("".join((self.stage / "frontend" / p).read_text(encoding="utf-8") for p in PAGES)))
 
     def test_css_and_script_references_are_staged(self):
@@ -290,7 +290,7 @@ class DeployScriptStaticTests(unittest.TestCase):
         self.assertIn("import pymupdf", body)
         self.assertIn('features.check("webp")', body)
         self.assertIn("/app/backend/page_render_worker.py", body)
-        for name in ("assets/library.js", "assets/library.css", "assets/ai-client.js", "vendor/pdfjs/VENDOR.json",
+        for name in ("assets/library.js", "assets/library.css", "assets/ai-client.js", "assets/dialog.js", "vendor/pdfjs/VENDOR.json",
                      "vendor/pdfjs/legacy/build/pdf.min.mjs", "vendor/pdfjs/legacy/build/pdf.worker.min.mjs"):
             self.assertIn(name, body)
 
@@ -320,7 +320,7 @@ class DeployScriptStaticTests(unittest.TestCase):
             self.assertIn("image check ok", result.stdout)
 
             for victim in ("backend/library.py", "backend/ai_guard.py", "backend/page_images.py",
-                           "backend/page_render_worker.py", "frontend/assets/library.js",
+                           "backend/page_render_worker.py", "frontend/assets/library.js", "frontend/assets/dialog.js",
                            "frontend/vendor/pdfjs/cmaps/UniGB-UTF16-H.bcmap"):
                 bad = tmp / "bad"
                 shutil.rmtree(bad, ignore_errors=True)

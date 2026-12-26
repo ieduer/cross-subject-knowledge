@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-27T05:12:29.973718+00:00",
-  "git_head": "45a9f9dbf935e6b042d25ae18cdd12d4571be3db",
-  "frontend_version": "2026.11.27-r52",
+  "generated_at": "2026-12-26T05:06:10.942137+00:00",
+  "git_head": "f3404d35e8746c769d821e6fca964759dbca0c2d",
+  "frontend_version": "2026.12.26-r53",
   "source_of_truth": {
     "local_workspace": "authoritative",
     "github": "authoritative_for_code_only_after_push",
@@ -31,14 +31,14 @@
     {
       "kind": "source",
       "logical_path": "backend/main.py",
-      "size": 405695,
-      "sha256": "5e8799635e8982c286ba9ecc0789add0bb813f6683fea0fe58ecce0b88aca730"
+      "size": 405293,
+      "sha256": "f13b26929953c8cb856c65c9ec0c7a5a1645b9b058839b95c02b37cf101ddc4c"
     },
     {
       "kind": "source",
       "logical_path": "backend/ai_guard.py",
-      "size": 65730,
-      "sha256": "ae4473bc06c5acbb7ba9814024e59dce7d0717e900f85fada04cd96f8ab8a867"
+      "size": 68501,
+      "sha256": "eae679c551a4171d83f17dbbfd62cbe59e2313f4b1e6c60d22be00b62162995a"
     },
     {
       "kind": "source",
@@ -115,26 +115,32 @@
     {
       "kind": "source",
       "logical_path": "frontend/index.html",
-      "size": 16945,
-      "sha256": "7ae03a1e9854c4796f260b033a4e3b4e6a7419481e5465e2c05dd3268a06ca8c"
+      "size": 17185,
+      "sha256": "861ea4851cacdcfb8fe0a01492debe2ecffc53c97529aa6c33bcccd893527cb6"
     },
     {
       "kind": "source",
       "logical_path": "frontend/dict.html",
-      "size": 12114,
-      "sha256": "deeffa325e8fce8fab171a8ac72f713c575dfc3e521d67b2535b6dfedadca1cf"
+      "size": 12362,
+      "sha256": "2acf928f6e1ffd5ae0e155abc1f58265122b4a63a20d0a453c66b8e73a1ff43a"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/ai-client.js",
-      "size": 5781,
-      "sha256": "9a32a5c6b1a7366707d73624a1193a363fa229c5f06e72c3d911ba383d0bdb73"
+      "size": 6345,
+      "sha256": "2e7ab240d83daded4da66c0279c4da77ed8ea0b1341157634e06b70c8d35701b"
+    },
+    {
+      "kind": "source",
+      "logical_path": "frontend/assets/dialog.js",
+      "size": 12639,
+      "sha256": "2b61ac3fca52caeeec39d45b820630ea461b2ec10d8d2195c20069d35c280e5a"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/app.js",
-      "size": 134447,
-      "sha256": "7c602d35760b7a0a6a2e1d6821fe298e61db6900faa2b674e64274bb8e111d2b"
+      "size": 136542,
+      "sha256": "7c42ba4d2548b0369e7b08a9206291b166eeb6514ce1dbb8fa01738310e5ca83"
     },
     {
       "kind": "source",
@@ -151,8 +157,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/dict.js",
-      "size": 82906,
-      "sha256": "6b54b0930c209b9eaaedd16d7d917b127061cacdc84faa00497ca1f32a6ae78f"
+      "size": 84782,
+      "sha256": "77d0f5cc7f2167b1b116e480b1ef26fb053277e69a4593a8b7c1fe43aea29a58"
     },
     {
       "kind": "source",
@@ -175,8 +181,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/version.json",
-      "size": 19208,
-      "sha256": "750d467928529f7602c8641bee04ac6c4f5a0f069b37b54ca268c31799b1cbd0"
+      "size": 19442,
+      "sha256": "4284b12c4476457d55789e748184213717fa2640d6a4c169f97564ca0eda1410"
     },
     {
       "kind": "source",
@@ -187,20 +193,20 @@
     {
       "kind": "source",
       "logical_path": "scripts/deploy_vps.sh",
-      "size": 25761,
-      "sha256": "f6b3f6a837a7a2cbe1bf9bba5132695d796889810b7eada17f5c165527f5d153"
+      "size": 25778,
+      "sha256": "98a292a8cc3d5a77cb3debeba09b20e40c11358cb8d7a31e9935625b396d40b0"
     },
     {
       "kind": "source",
       "logical_path": "scripts/stage_clean_release.py",
-      "size": 9257,
-      "sha256": "a6b835c186e7f923469b6fb40d4d7eb4f90c41979f19877eb5a03e8b1c0fac4f"
+      "size": 9290,
+      "sha256": "ee9130b5b4e3bbd02ea850878bad902425783a07afa5197fcb0c749c53f11024"
     },
     {
       "kind": "source",
       "logical_path": "scripts/build_release_manifest.py",
-      "size": 15693,
-      "sha256": "2ed5fcf34561c22b306803e8b410654fd7f463c1d755f90f231fd41497d3391a"
+      "size": 15726,
+      "sha256": "7212d29a3348b50d0038cbd42887065a403dae187d844c07bcea25c7bcc0ac04"
     },
     {
       "kind": "source",
@@ -1482,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-11-27T03:10:31.224831+00:00",
-    "git_head": "15030f4780cd4333c1ebbd485a2dc8f5eda1b514",
+    "generated_at": "2026-11-27T05:12:29.973718+00:00",
+    "git_head": "45a9f9dbf935e6b042d25ae18cdd12d4571be3db",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {

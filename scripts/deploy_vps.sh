@@ -215,7 +215,7 @@ verify_built_image_release_assets() {
     for f in \
       assets/pages/book_map.json assets/version.json \
       index.html dict.html \
-      assets/app.js assets/dict.js assets/ai-client.js assets/library.js \
+      assets/app.js assets/dict.js assets/ai-client.js assets/dialog.js assets/library.js \
       assets/style.css assets/dict.css assets/library.css assets/background-mx.jpg \
       vendor/pdfjs/VENDOR.json vendor/pdfjs/LICENSE \
       vendor/pdfjs/legacy/build/pdf.min.mjs vendor/pdfjs/legacy/build/pdf.worker.min.mjs

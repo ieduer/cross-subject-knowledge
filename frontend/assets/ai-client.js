@@ -11,12 +11,12 @@
     // Marks requests from this (guarded) client. The server answers marker-less chat
     // requests — pages still running the pre-guard script — with a fixed "please reload" reply.
     const CLIENT_HEADERS = { 'Content-Type': 'application/json', 'X-Sun-AI-Client': '2' };
-    const CLIENT_TIMEOUT_MS = 75000;
+    const CLIENT_TIMEOUT_MS = 100000; // Includes the 15s queue, retrieval and 65s synthesis budget.
     const SESSION_REFRESH_MARGIN_SEC = 60;
     const limits = {
         max_message_chars: 800,
         max_history_items: 6,
-        max_history_item_chars: 1200,
+        max_history_item_chars: 20100,
     };
     let sessionExpiresAt = 0;
     let sessionPromise = null;
@@ -54,11 +54,14 @@
     async function ensureSession() {
         if (Date.now() / 1000 < sessionExpiresAt - SESSION_REFRESH_MARGIN_SEC) return;
         if (!sessionPromise) {
+            const admission = new AbortController();
+            const admissionTimer = setTimeout(() => admission.abort(), 8000);
             sessionPromise = (async () => {
                 const response = await fetch(SESSION_PATH, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: CLIENT_HEADERS,
+                    signal: admission.signal,
                     body: '{}',
                 });
                 if (!response.ok) throw await errorFromResponse(response);
@@ -66,6 +69,7 @@
                 sessionExpiresAt = Number(data.expires_at) || 0;
                 if (data.limits && typeof data.limits === 'object') Object.assign(limits, data.limits);
             })().finally(() => {
+                clearTimeout(admissionTimer);
                 sessionPromise = null;
             });
         }
@@ -80,10 +84,7 @@
     function ask(path, payload) {
         const controller = new AbortController();
         let timedOut = false;
-        const timer = setTimeout(() => {
-            timedOut = true;
-            controller.abort();
-        }, CLIENT_TIMEOUT_MS);
+        let timer;
 
         const promise = (async () => {
             try {
@@ -91,6 +92,10 @@
                 if (controller.signal.aborted) {
                     throw new DOMException('aborted', 'AbortError');
                 }
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    controller.abort();
+                }, CLIENT_TIMEOUT_MS);
                 const response = await fetch(path, {
                     method: 'POST',
                     credentials: 'same-origin',
@@ -103,8 +108,8 @@
                 return await response.json();
             } catch (error) {
                 if (error && error.name === 'AbortError') {
-                    throw timedOut
-                        ? new AIError('等待超时，已停止本次请求。', { code: 'client_timeout' })
+                    throw timedOut || !controller.signal.aborted
+                        ? new AIError('等待超时，未重发请求。', { code: 'client_timeout' })
                         : new AIError('已取消本次 AI 解答。', { code: 'cancelled', cancelled: true });
                 }
                 if (error instanceof AIError) throw error;
@@ -117,10 +122,13 @@
         return { promise, cancel: () => controller.abort() };
     }
 
-    /** History actually sent: capped in count AND per-message length; error / pending rows never go upstream. */
+    /** Only whole, answered turns. Keep the guard's recent-history window.
+     * Never clip a prior answer or quotation. Oversized payloads fail before dispatch. */
     function boundedHistory(messages) {
+        if (!limits.max_history_items) return [];
         return (Array.isArray(messages) ? messages : [])
-            .filter(item => item
+            .filter((item, i, items) => item
+                && (item.role !== 'user' || (items[i + 1]?.role === 'assistant' && !items[i + 1].isError && !items[i + 1].pending))
                 && !item.isError
                 && !item.pending
                 && (item.role === 'user' || item.role === 'assistant')
@@ -129,7 +137,7 @@
             .slice(-limits.max_history_items)
             .map(item => ({
                 role: item.role,
-                content: item.content.trim().slice(0, limits.max_history_item_chars),
+                content: item.content.trim(),
             }));
     }
 

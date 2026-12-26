@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="https://mx.bdfz.net/fonts/huwen/v1/HuWenMingChao.4eeeeaf657.css" crossorigin media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://mx.bdfz.net/fonts/huwen/v1/HuWenMingChao.4eeeeaf657.css" crossorigin></noscript>
     <link rel="stylesheet" href="assets/style.css?v=20261126a">
-    <link rel="stylesheet" href="assets/library.css?v=20261127a"> <!-- library-tabs -->
+    <link rel="stylesheet" href="assets/library.css?v=20261226a"> <!-- library-tabs -->
 </head>
 
 <body>
@@ -124,10 +124,11 @@
                 <div id="ai-content" class="ai-thread" aria-live="polite"></div>
                 <div id="ai-starters" class="ai-starters hidden"></div>
                 <div class="ai-compose">
-                    <textarea id="ai-followup-input" class="ai-followup-input" aria-label="继续追问"
+                    <textarea autocomplete="off" id="ai-followup-input" class="ai-followup-input" aria-label="继续追问"
                         placeholder="接着问，例如：这个概念在不同学科里有什么不一样？" rows="2"></textarea>
                     <button id="ai-send-btn" class="ai-send-btn" type="button">发送</button>
                 </div>
+                <p id="dialog-status" class="ai-footnote" role="status"></p>
                 <p id="ai-footnote" class="ai-footnote"></p>
             </section>
 
@@ -285,10 +286,12 @@
             </div>
         </footer>
     </div>
-    <script src="assets/ai-client.js?v=20261010a"></script>
-    <script src="assets/app.js?v=20261127a"></script>
-    <script src="assets/library.js?v=20261127a"></script> <!-- library-tabs -->
-    <script src="https://nav.bdfz.net/bdfz-nav.js" async></script>
+    <script defer src="https://my.bdfz.net/site-auth.js" data-site-key="sun"></script>
+    <script defer src="https://nav.bdfz.net/bdfz-nav.js"></script>
+    <script src="assets/ai-client.js?v=20261226a"></script>
+    <script src="assets/dialog.js?v=20261226a"></script>
+    <script src="assets/app.js?v=20261226a"></script>
+    <script src="assets/library.js?v=20261226a"></script> <!-- library-tabs -->
 </body>
 
 </html>

@@ -159,9 +159,10 @@
                         <h2>AI 学习助手</h2>
                         <button id="chat-copy-btn" class="dict-chat-copy hidden" type="button">复制全文</button>
                     </div>
+                    <div id="dialog-status" class="ai-footnote" role="status"></div>
                     <div id="chat-messages" class="dict-chat-messages"></div>
                     <div class="dict-chat-compose">
-                        <textarea id="chat-input" rows="2" placeholder="继续追问…"></textarea>
+                        <textarea autocomplete="off" id="chat-input" rows="2" placeholder="继续追问…"></textarea>
                         <button id="chat-send-btn" type="button" disabled>➤</button>
                     </div>
                 </article>
@@ -193,9 +194,11 @@
             </div>
         </footer>
     </div>
-    <script src="assets/ai-client.js?v=20261010a"></script>
-    <script src="assets/dict.js?v=20261126a"></script>
-    <script src="https://nav.bdfz.net/bdfz-nav.js" async></script>
+    <script defer src="https://my.bdfz.net/site-auth.js" data-site-key="sun"></script>
+    <script defer src="https://nav.bdfz.net/bdfz-nav.js"></script>
+    <script src="assets/ai-client.js?v=20261226a"></script>
+    <script src="assets/dialog.js?v=20261226a"></script>
+    <script src="assets/dict.js?v=20261226a"></script>
 </body>
 
 </html>

@@ -191,6 +191,17 @@ class MainIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             con.close()
 
+    async def test_long_history_is_verbatim_through_the_prompt_builder(self):
+        history = [{"role": "user", "content": "引" * 795 + "问题末尾"},
+                   {"role": "assistant", "content": "答" * 19995 + "引文末尾"}]
+        history += [{"role": "user", "content": "追问"}, {"role": "assistant", "content": "回答"}] * 2
+        fields = main.ai_guard.validate_chat(
+            {"query": "牛顿第二定律", "user_message": "如何解释？", "history": history}, main.AI_GUARD_CONFIG)
+        built = await main._ai_build_chat(fields)
+        self.assertIn(history[0]["content"], built.prompt)
+        self.assertIn(history[1]["content"], built.prompt)
+        self.assertLessEqual(len(built.prompt), main.AI_GUARD_CONFIG.max_prompt_chars)
+
     async def test_real_app_flow(self):
         # 1. No token → 401, nothing runs.
         refused = await self.post("/api/chat", {"query": "牛顿第二定律", "user_message": "请解释"})

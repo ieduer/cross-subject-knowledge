@@ -1,6 +1,23 @@
 # AI guard — cost and abuse controls for the SUN conversation
 
-Status: implemented, merged into `claude/sun-two-tabs-20261010` (base `035d2d4`), **not deployed**.
+## r53 candidate · 2026-12-26
+
+- The public search and dictionary still work without signing in. Authenticated conversations use the existing
+  User Center recorder for site key `sun`, resource version `sun-dialog-v1`, action `dialog.turn`. Each complete
+  turn is a private, non-scoring observation, linked to its parent and carrying the source references. The
+  recorder's outbox and the remote journal are merged by operation ID. Reload chooses the longest intact branch
+  for the exact query, stage, subject, book scope, sorting and image filter. The transcript is independent of
+  the model's six-message window. Drafts and pending receipts stay in account-scoped tab storage.
+- A restored search uses `restoring=true` to avoid duplicate trending events. It never generates an overview.
+  A pending receipt allows one passive `POST /api/ai/result` check on reopening that topic. The receipt is
+  random, bound to the guard subject, kept in memory for up to 600 s and limited to 512 entries. It points
+  only to live work or an existing cached answer. A miss, restart, expired or oversized cache entry leaves an
+  explicit unresolved message. The endpoint cannot generate or refund a request.
+- The browser waits up to 8 s for admission, then 100 s for a response. Configure the proxy for the complete
+  queue, retrieval and synthesis window, including `/api/overview`. The gateway deadlines remain unchanged.
+  The checks below describe prior releases where superseded. No production acceptance is implied.
+
+Historical status: implemented, merged into `claude/sun-two-tabs-20261010` (base `035d2d4`), **not deployed**.
 Revised after the independent review `REVIEW-DELIVERY-AI.md` (2026-10-10): old-tab handling (§11), release with AI
 off (§12), enabling checklist (§13), review dispositions (§14).
 Tested with mocks only; no model endpoint was contacted while building or testing this.
@@ -137,18 +154,18 @@ expected Docker behaviour plus what `BASELINE-SUN-VPS.md` records, and must be c
 
 | Cap | Env | Default | Response |
 | --- | --- | --- | --- |
-| Body bytes (streamed; `Content-Length` required) | `AI_MAX_BODY_BYTES` | 49,152 | 411 / 413 |
+| Body bytes (streamed; `Content-Length` required) | `AI_MAX_BODY_BYTES` | 262,144 | 411 / 413 |
 | `Content-Type` | — | `application/json` only | 415 |
 | Query / headword | `AI_MAX_QUERY_CHARS` | 200 (headword 40) | 413 |
 | User message | `AI_MAX_MESSAGE_CHARS` | 800 | 413 |
 | History items | `AI_MAX_HISTORY_ITEMS` | 6 | 413 |
-| History item length | `AI_MAX_HISTORY_ITEM_CHARS` | 1,200 | 413 |
-| Prompt after server-side assembly | `AI_MAX_PROMPT_CHARS` | 24,000 | 413, no call, no budget spent |
+| History item length | `AI_MAX_HISTORY_ITEM_CHARS` | 20,100 for assistant text, at most 1,200 for questions | 413 |
+| Prompt after server-side assembly | `AI_MAX_PROMPT_CHARS` | 60,000 | 413, no call, no budget spent |
 
 Only `role` and `content` of each history item are accepted. The dictionary endpoint ignores any client-supplied
 context text; the gaokao endpoint accepts a question id and nothing else.
 
-**Maximum prompt size sent upstream: 24,000 characters** (≤ 72,000 UTF-8 bytes if every character is CJK). Measured
+The r53 default assembled limit is 60,000 characters. Previous measurements used **24,000 characters** (≤ 72,000 UTF-8 bytes if every character is CJK). Measured
 through the real prompt builders with every user-controlled field at its cap: dictionary 21,253 (bounded by
 construction: 5,000 + 5,000 + 4,000 evidence, 6,031 history, 800 message, template), main chat about 14,000–21,000
 with deliberately oversized evidence; a typical main-chat prompt is about 4,000. Evidence assembly is bounded by
@@ -166,9 +183,9 @@ construction in most places (8 reranked items, 2 per subject, 180–600 characte
 | Wait queue / max wait | `AI_MAX_QUEUE` / `AI_QUEUE_WAIT_SEC` | 4 / 15 s → `503 AI_BUSY`, `Retry-After: 5` |
 | Per-subject rate | `AI_RATE_BURST` / `AI_RATE_PER_MINUTE` | 5 / 10 → `429`, `Retry-After` |
 
-Waiter-aware cancellation: a shared call is cancelled only when every waiter has gone, and it is removed from the
-in-flight map synchronously at that moment, so an identical request arriving right after starts a fresh call rather
-than joining a dying one. A request that is already disconnected starts nothing. The concurrency slot covers
+Before dispatch the last waiter leaving cancels outstanding work. After dispatch the same bounded call
+continues in its original slot through completion, caching and logging. A later identical request joins it.
+A request that is already disconnected starts nothing. The concurrency slot covers
 retrieval as well as the upstream call (the host has one worker and about 1.5 GiB free RAM). Failures are never cached.
 
 ### Upstream
@@ -534,7 +551,7 @@ Owner approval 2026-11-01 ("Approve as proposed"; plan `/Users/ylsuen/CF/reports
   refuses temperature / top_k / top_p), `X-Task-Type: synthesis`. Without the identity it is the plain chat request of r44.
 - The gateway's synthesis lane is one Claude attempt (≤40 s) plus the free-pool fallback inside 60 s, so that call alone may
   wait `AI_SYNTHESIS_TIMEOUT_SEC` (default and hard maximum 65 s, `HARD_MAX_SYNTHESIS_DEADLINE_SEC`). Every other call keeps
-  the 30 s ceiling. The browser's 75 s client timeout covers both.
+  the 30 s ceiling. For the updated client deadlines see r53 above.
 - `post_upstream(..., detailed=True)` returns the answer with the gateway's `source_api_provider_pool` / `model`; the guard
   copies the provider into the response (`provider`: `Claude`, `Gemini（备用）` for a synthesis answer the free pool wrote, or
   `Gemini`) and into the server log row (`ai_chat_logs.provider`). The page labels each answer 「由 … 撰写」.

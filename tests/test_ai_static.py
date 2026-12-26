@@ -47,7 +47,7 @@ def function_body(source: str, header: str) -> str:
 
 class FrontendStaticTests(unittest.TestCase):
     def test_expected_files_exist(self):
-        self.assertEqual([p.name for p in JS_FILES], ["ai-client.js", "app.js", "dict.js", "library.js"])
+        self.assertEqual([p.name for p in JS_FILES], ["ai-client.js", "app.js", "dialog.js", "dict.js", "library.js"])
 
     def test_no_model_host_anywhere_in_served_js_or_html(self):
         forbidden = re.compile(
@@ -118,7 +118,7 @@ class FrontendStaticTests(unittest.TestCase):
         for banned in ("setInterval", "while (", "for (let attempt", "retries", "XMLHttpRequest", "sendBeacon", "http://", "https://"):
             self.assertNotIn(banned, client, banned)
         self.assertRegex(client, r"\.slice\(-limits\.max_history_items\)")
-        self.assertRegex(client, r"\.slice\(0, limits\.max_history_item_chars\)")
+        self.assertNotIn("item.content.trim().slice", client)
 
     def test_main_page_call_sites_are_explicit_user_actions(self):
         """Owner decision 2026-10-31: an explicit search is followed by exactly one overview
