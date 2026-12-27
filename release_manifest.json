@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-27T03:10:43.404482+00:00",
-  "git_head": "5f4744276ea91ca05fa19784cbfac0bb84fe66d2",
-  "frontend_version": "2026.12.27-r54",
+  "generated_at": "2026-12-27T09:28:00.662633+00:00",
+  "git_head": "33355936b2c38f76353e7913482dc6b43a31324b",
+  "frontend_version": "2026.12.27-r55",
   "source_of_truth": {
     "local_workspace": "authoritative",
     "github": "authoritative_for_code_only_after_push",
@@ -116,13 +116,13 @@
       "kind": "source",
       "logical_path": "frontend/index.html",
       "size": 17359,
-      "sha256": "903c80f73ccb9eb3b0ee0b1a3eb4b3357d91b6f40fab67d35f2157d26eeebdb0"
+      "sha256": "e6d898c708648a0fb9ebf18931c6c33e1b97b9a25222f33f97a18809f5d874b1"
     },
     {
       "kind": "source",
       "logical_path": "frontend/dict.html",
       "size": 12536,
-      "sha256": "7f14db827356e2e259ec2e2006d9d633237abb97f95254f924c64ada6d80506d"
+      "sha256": "08d289d6e75b4dbd707fbc62e8b3c54607291f0753b8226f52cffce7f53a0c84"
     },
     {
       "kind": "source",
@@ -133,14 +133,14 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/dialog.js",
-      "size": 15293,
-      "sha256": "d54dea199bea7ef182cf7c0aded4ca0bd4d8713311b9facc6721e72a2fb2436e"
+      "size": 16126,
+      "sha256": "baa71097d8e0f2be9e1d8d47675eb162b874a760d7503cc377147ece07193f9f"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/app.js",
       "size": 136625,
-      "sha256": "68ffb90f49d2919b7698b20f1d036248738f3ca13cbc46091c78d0a8199a9dcc"
+      "sha256": "2fff8934d4e17657e0ec226aff6ce0c061a442a335a76c31879a06d9790cca3d"
     },
     {
       "kind": "source",
@@ -181,8 +181,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/version.json",
-      "size": 19688,
-      "sha256": "4180ebebc007dda6c42576c6ea077c92ca5650270101f233c1d9c332718bb975"
+      "size": 19949,
+      "sha256": "991f55b8d7ce8f629358f70c9b7d0d15302da90f44cb27246c918586df222db4"
     },
     {
       "kind": "source",
@@ -1488,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-12-26T05:06:10.942137+00:00",
-    "git_head": "f3404d35e8746c769d821e6fca964759dbca0c2d",
+    "generated_at": "2026-12-27T03:10:43.404482+00:00",
+    "git_head": "5f4744276ea91ca05fa19784cbfac0bb84fe66d2",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {

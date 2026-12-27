@@ -71,13 +71,24 @@
             retry.disabled = false;
             resume?.(false);
         }
-        function verify() {
+        function verify(opening = false) {
             if (invalid) return false;
             if (!recorder) return true;
             if (document.hidden) { cover(); return false; }
             if (checking) return checking;
-            const check = Promise.resolve().then(() => window.BdfzIdentity.api('/api/learning-operations?context=1',
-                { signal: AbortSignal.timeout(8000) })).then(current => {
+            const read = () => window.BdfzIdentity.api('/api/learning-operations?context=1',
+                { signal: AbortSignal.timeout(opening ? 15000 : 8000) });
+            const check = Promise.resolve().then(read).catch(async error => {
+                // Only the final startup context may be read again. Never replay
+                // journal loading, a foreground check or a request to send work.
+                const transient = error?.status === 408 || (error?.status >= 500 && error.retryable !== false)
+                    || (!error?.status && ['TypeError', 'AbortError', 'TimeoutError'].includes(error?.name));
+                if (!opening || !transient || invalid || checking !== check || document.hidden) throw error;
+                cover();
+                await new Promise(resolve => setTimeout(resolve, 450));
+                if (invalid || checking !== check || document.hidden) throw error;
+                return read();
+            }).then(current => {
                 if (invalid || checking !== check || document.hidden) return false;
                 if (!/^[a-f0-9]{64}$/.test(current?.scope)) { cover(true); return false; }
                 if (current.scope !== recorder.scope) { invalidate(); return false; }
@@ -95,8 +106,8 @@
         }
         // Only reads and already-returned answers may wait for revalidation.
         // A failed pre-dispatch check always leaves sending to the user.
-        async function confirmed() {
-            if (await verify()) return !invalid;
+        async function confirmed(opening = false) {
+            if (await verify(opening)) return !invalid;
             return !invalid && paused ? confirmation : false;
         }
         function add(op) {
@@ -149,7 +160,7 @@
                     if (!Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= cursor || page === 19) throw new Error();
                     cursor = batch.nextCursor;
                 }
-                if (await confirmed() && pending.length) void recorder.flush().catch(() => {});
+                if (await confirmed(true) && pending.length) void recorder.flush().catch(() => {});
             } catch (error) {
                 if (error.status === 401 && !recorder) {
                     status('登录后可保存对话。');

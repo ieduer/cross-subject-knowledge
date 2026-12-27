@@ -1,7 +1,12 @@
 {
-  "frontend_refactor_version": "2026.12.27-r54",
+  "frontend_refactor_version": "2026.12.27-r55",
   "updated_at": "2026-12-27",
   "history": [
+    {
+      "date": "2026-12-27",
+      "version": "2026.12.27-r55",
+      "summary": "新标签页打开教材检索或字典时，若最后一次账号核对遇到网络中断，页面会自动再核对一次，保留原标签页的对话与草稿。"
+    },
     {
       "date": "2026-12-27",
       "version": "2026.12.27-r54",

@@ -19,7 +19,7 @@ window._subjectMeta = {};
 // AI runs only on an explicit user action and only through this site's own server
 // (assets/ai-client.js → POST /api/chat). The browser never contacts a model gateway.
 const IMG_CDN = 'https://img.rdfzer.com';
-const DEFAULT_FRONTEND_VERSION = '2026.12.27-r54';
+const DEFAULT_FRONTEND_VERSION = '2026.12.27-r55';
 const FRONTEND_VERSION_FILE = '/assets/version.json';
 const DOWNLOADABLE_LIBRARY_BOOKS = 316;
 let latestStats = null;

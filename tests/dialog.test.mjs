@@ -9,7 +9,8 @@ const reply = text => ({ role: 'assistant', content: text, kind: 'chat', followu
 const account = 'b'.repeat(64);
 const clone = x => JSON.parse(JSON.stringify(x));
 
-function page({ owner = account, rows = [], tab = new Map(), mode = 'search', result, pending = [] } = {}) {
+function page({ owner = account, rows = [], tab = new Map(), mode = 'search', result, pending = [],
+    delay = callback => callback() } = {}) {
     const window = new EventTarget(), document = new EventTarget(), input = new EventTarget();
     const elements = {};
     let cleared = false;
@@ -47,10 +48,81 @@ function page({ owner = account, rows = [], tab = new Map(), mode = 'search', re
         return { promise: Promise.resolve(result) };
     } };
     const sessionStorage = { getItem: key => tab.get(key) ?? null, setItem: (k,v) => tab.set(k,v), removeItem: k => tab.delete(k) };
-    vm.runInNewContext(source, { window, document, crypto, AbortSignal, sessionStorage });
+    vm.runInNewContext(source, { window, document, crypto, AbortSignal, sessionStorage, setTimeout: delay });
     const dialog = window.SunDialog.attach(mode, input, () => { cleared = true; });
     return { dialog, input, tab, rows, reads, window, document, elements, switchOwner(value) { owner = value; }, cleared: () => cleared };
 }
+
+function startup(mode, outcomes, delay) {
+    const p = page({ mode, delay });
+    const calls = [];
+    const api = p.window.BdfzIdentity.api;
+    p.window.BdfzIdentity.api = async (path, options) => {
+        calls.push(path);
+        if (!path.endsWith('?context=1')) return api(path);
+        assert.ok(options.signal);
+        const next = outcomes.shift();
+        if (next instanceof Error) throw next;
+        return { scope:next };
+    };
+    return { ...p, calls };
+}
+
+const unavailable = (status = 503) => Object.assign(new Error('offline'), { status });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const context = '/api/learning-operations?context=1';
+const journal = '/api/learning-operations?siteKey=sun&limit=100&after=0';
+
+for (const mode of ['search', 'dict']) {
+    test(mode + ': recover one interrupted startup context without replaying the journal', async () => {
+        for (const failure of [unavailable(), new TypeError('network'), new DOMException('timeout', 'TimeoutError')]) {
+            const p = startup(mode, [failure, account]);
+            await tick();
+            assert.deepEqual(p.calls, [journal, context, context]);
+            await p.dialog.ready;
+            assert.equal(p.elements.app.hidden, false);
+            assert.equal(p.cleared(), false);
+            assert.deepEqual(p.reads, []);
+            assert.deepEqual(p.rows, []);
+        }
+    });
+}
+
+test('startup stays covered after two failures and never retries an explicit refusal or a foreground read', async () => {
+    for (const status of [401,403,429]) {
+        const p = startup('search', [unavailable(status), account]);
+        await tick();
+        assert.deepEqual(p.calls, [journal, context]);
+        assert.equal(p.elements.app.hidden, true);
+    }
+    const p = startup('dict', [unavailable(), unavailable(), account, unavailable(), account]);
+    await tick();
+    assert.deepEqual(p.calls, [journal, context, context]);
+    assert.equal(p.elements['dialog-retry'].disabled, false);
+    p.elements['dialog-retry'].dispatchEvent(new Event('click'));
+    await p.dialog.ready;
+    p.window.dispatchEvent(new Event('focus'));
+    await tick();
+    assert.equal(p.calls.length, 5);
+    assert.equal(p.elements.app.hidden, true);
+});
+
+test('logout, suspension and account switch win over delayed startup checks', async () => {
+    for (const event of ['bdfz:session-invalidated','pagehide']) {
+        const callbacks = [];
+        const p = startup('search', [unavailable(), account], callback => callbacks.push(callback));
+        await tick();
+        p.window.dispatchEvent(new Event(event));
+        callbacks.shift()();
+        await tick();
+        assert.deepEqual(p.calls, [journal, context]);
+        assert.equal(p.elements.app.hidden, true);
+    }
+    const p = startup('dict', [unavailable(), 'c'.repeat(64)]);
+    await tick();
+    assert.equal(p.cleared(), true);
+    assert.equal(p.elements.app.hidden, true);
+});
 
 test('an interrupted identity check covers both readers without dropping drafts or replaying AI', async () => {
     for (const mode of ['search', 'dict']) {
