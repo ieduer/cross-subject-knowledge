@@ -104,7 +104,7 @@ async function restoreDictChat() {
     const topic = ['dict', state.query, tbStage, '', '', '', false];
     setChatPending(true);
     await dictDialog.ready;
-    if (!(await dictDialog.verify()) || queryKey !== state.queryKey || tbStage !== topic[2]) return;
+    if (!(await dictDialog.confirmed()) || queryKey !== state.queryKey || tbStage !== topic[2]) return;
     const saved = dictDialog.open(topic);
     const recovered = await dictDialog.recover(dictReply);
     if (queryKey !== state.queryKey || tbStage !== topic[2]) return;
@@ -1515,7 +1515,10 @@ async function sendChatMessage(message, { silentUser = false, queryKey = state.q
     if (queryKey !== state.queryKey || expectedQuery !== state.query) return;
 
     setChatPending(true);
-    if (!(await dictDialog.verify()) || queryKey !== state.queryKey) return;
+    if (!(await dictDialog.verify()) || queryKey !== state.queryKey) {
+        if (queryKey === state.queryKey) setChatPending(false);
+        return;
+    }
     const historyForRequest = window.SunAI.boundedHistory(state.chatHistory);
     const ticket = dictDialog.begin('dict', userMessage);
     el.chatInput.value = '';
@@ -1538,7 +1541,7 @@ async function sendChatMessage(message, { silentUser = false, queryKey = state.q
     let reply;
     try {
         const data = await request.promise;
-        if (!(await dictDialog.verify()) || queryKey !== state.queryKey) return;
+        if (!(await dictDialog.confirmed()) || queryKey !== state.queryKey) return;
         reply = dictReply(data);
         await dictDialog.commit(ticket, reply);
     } catch (error) {

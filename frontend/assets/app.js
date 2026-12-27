@@ -19,7 +19,7 @@ window._subjectMeta = {};
 // AI runs only on an explicit user action and only through this site's own server
 // (assets/ai-client.js → POST /api/chat). The browser never contacts a model gateway.
 const IMG_CDN = 'https://img.rdfzer.com';
-const DEFAULT_FRONTEND_VERSION = '2026.12.26-r53';
+const DEFAULT_FRONTEND_VERSION = '2026.12.27-r54';
 const FRONTEND_VERSION_FILE = '/assets/version.json';
 const DOWNLOADABLE_LIBRARY_BOOKS = 316;
 let latestStats = null;
@@ -654,7 +654,10 @@ async function runAIRequest(kind, userMessage = '') {
     if (!currentData || !currentQuery || aiRequestPending || !window.SunAI || !hasSearchResults()) return;
     const epoch = aiConversationEpoch;
     setAIBusy(true, kind);
-    if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
+    if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) {
+        if (epoch === aiConversationEpoch) setAIBusy(false);
+        return;
+    }
     let path = `${API}/api/overview`;
     let payload = buildOverviewPayload();
     let cleanMessage = '';
@@ -678,7 +681,7 @@ async function runAIRequest(kind, userMessage = '') {
     let reply = null;
     try {
         const data = await request.promise;
-        if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
+        if (!(await searchDialog.confirmed()) || epoch !== aiConversationEpoch) return;
         if (executionKey !== getAIExecutionKey()) {
             reply = { role: 'assistant', kind, isError: true, content: '检索范围已变化，本次回答未显示。', retry: { kind, userMessage: cleanMessage } };
         } else {
@@ -995,7 +998,7 @@ async function doSearch(q, { subject = null, restore = false } = {}) {
         renderResults(currentData);
         if (hasSearchResults()) {
             await searchDialog.ready;
-            if (!(await searchDialog.verify()) || epoch !== aiConversationEpoch) return;
+            if (!(await searchDialog.confirmed()) || epoch !== aiConversationEpoch) return;
             const saved = searchDialog.open(topic);
             const recovered = await searchDialog.recover(assistantReplyFrom);
             if (epoch !== aiConversationEpoch) return;

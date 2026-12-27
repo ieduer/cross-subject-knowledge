@@ -1667,6 +1667,26 @@ a.stat-chip-download:focus-visible {
 }
 
 /* ── Utility ─────────────────────────────────────────────── */
+#dialog-account {
+    max-width: 32rem;
+    margin: 20vh auto 0;
+    padding: 1.5rem;
+    text-align: center;
+}
+
+#dialog-retry {
+    margin-top: 1rem;
+    border: 1px solid var(--accent-light);
+    background: var(--bg-card);
+    color: var(--text);
+    font: inherit;
+    padding: .6rem 1.25rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+#dialog-retry:disabled { display: none; }
+
 .hidden {
     display: none !important;
 }

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T05:06:10.942137+00:00",
-  "git_head": "f3404d35e8746c769d821e6fca964759dbca0c2d",
-  "frontend_version": "2026.12.26-r53",
+  "generated_at": "2026-12-27T03:10:43.404482+00:00",
+  "git_head": "5f4744276ea91ca05fa19784cbfac0bb84fe66d2",
+  "frontend_version": "2026.12.27-r54",
   "source_of_truth": {
     "local_workspace": "authoritative",
     "github": "authoritative_for_code_only_after_push",
@@ -115,14 +115,14 @@
     {
       "kind": "source",
       "logical_path": "frontend/index.html",
-      "size": 17185,
-      "sha256": "861ea4851cacdcfb8fe0a01492debe2ecffc53c97529aa6c33bcccd893527cb6"
+      "size": 17359,
+      "sha256": "903c80f73ccb9eb3b0ee0b1a3eb4b3357d91b6f40fab67d35f2157d26eeebdb0"
     },
     {
       "kind": "source",
       "logical_path": "frontend/dict.html",
-      "size": 12362,
-      "sha256": "2acf928f6e1ffd5ae0e155abc1f58265122b4a63a20d0a453c66b8e73a1ff43a"
+      "size": 12536,
+      "sha256": "7f14db827356e2e259ec2e2006d9d633237abb97f95254f924c64ada6d80506d"
     },
     {
       "kind": "source",
@@ -133,20 +133,20 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/dialog.js",
-      "size": 12639,
-      "sha256": "2b61ac3fca52caeeec39d45b820630ea461b2ec10d8d2195c20069d35c280e5a"
+      "size": 15293,
+      "sha256": "d54dea199bea7ef182cf7c0aded4ca0bd4d8713311b9facc6721e72a2fb2436e"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/app.js",
-      "size": 136542,
-      "sha256": "7c42ba4d2548b0369e7b08a9206291b166eeb6514ce1dbb8fa01738310e5ca83"
+      "size": 136625,
+      "sha256": "68ffb90f49d2919b7698b20f1d036248738f3ca13cbc46091c78d0a8199a9dcc"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/style.css",
-      "size": 96849,
-      "sha256": "96cf2fa7fb079086578423f22c9662d862a794c3c8c6ee8411796164ebf7c9dd"
+      "size": 97250,
+      "sha256": "302a32d38d5102646575bfd80add07c60c476ee71cb418c215bad9be7f0a4324"
     },
     {
       "kind": "source",
@@ -157,8 +157,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/dict.js",
-      "size": 84782,
-      "sha256": "77d0f5cc7f2167b1b116e480b1ef26fb053277e69a4593a8b7c1fe43aea29a58"
+      "size": 84868,
+      "sha256": "5967b7bcb93c70b636c9cf326abdaf0443e2ce7cc7bbb9ab4ee972fdd7527bee"
     },
     {
       "kind": "source",
@@ -181,8 +181,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/version.json",
-      "size": 19442,
-      "sha256": "4284b12c4476457d55789e748184213717fa2640d6a4c169f97564ca0eda1410"
+      "size": 19688,
+      "sha256": "4180ebebc007dda6c42576c6ea077c92ca5650270101f233c1d9c332718bb975"
     },
     {
       "kind": "source",
@@ -1488,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-11-27T05:12:29.973718+00:00",
-    "git_head": "45a9f9dbf935e6b042d25ae18cdd12d4571be3db",
+    "generated_at": "2026-12-26T05:06:10.942137+00:00",
+    "git_head": "f3404d35e8746c769d821e6fca964759dbca0c2d",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {

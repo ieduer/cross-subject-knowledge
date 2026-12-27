@@ -31,6 +31,30 @@
         let active = null;
         let invalid = false;
         let incomplete = false;
+        const app = document.getElementById('app');
+        const notice = document.getElementById('dialog-account');
+        const retry = document.getElementById('dialog-retry');
+        const message = document.getElementById('dialog-check');
+        let checking = null;
+        let paused = false;
+        let resume;
+        let confirmation;
+        function cover(failed = false) {
+            if (invalid) return;
+            if (!paused) confirmation = new Promise(resolve => { resume = resolve; });
+            paused = true;
+            app.classList.add('hidden');
+            notice.hidden = false;
+            message.textContent = failed ? '暂时无法核实账号。已隐藏对话和草稿，请稍后重试。' : '正在核实账号…';
+            retry.disabled = !failed;
+        }
+        function reveal() {
+            if (invalid || !paused || document.hidden) return;
+            paused = false;
+            app.classList.remove('hidden');
+            notice.hidden = true;
+            resume(true);
+        }
         const recentKey = () => 'sun:recent:v1:' + recorder.scope + ':' + mode;
         function invalidate() {
             if (invalid) return;
@@ -40,18 +64,40 @@
             recorder?.close();
             input.value = '';
             clearPage();
-            status('登录状态已变化，请刷新页面。');
+            app.classList.add('hidden');
+            notice.hidden = false;
+            message.textContent = '登录状态已变化，已隐藏本页对话。';
+            retry.textContent = '重新载入';
+            retry.disabled = false;
+            resume?.(false);
         }
-        async function verify() {
+        function verify() {
             if (invalid) return false;
             if (!recorder) return true;
-            try {
-                const current = await window.BdfzIdentity.api('/api/learning-operations?context=1',
-                    { signal: AbortSignal.timeout(8000) });
-                if (!invalid && current.scope === recorder.scope) return true;
-            } catch (_) { /* Private text must not follow an unverified identity. */ }
-            invalidate();
-            return false;
+            if (document.hidden) { cover(); return false; }
+            if (checking) return checking;
+            const check = Promise.resolve().then(() => window.BdfzIdentity.api('/api/learning-operations?context=1',
+                { signal: AbortSignal.timeout(8000) })).then(current => {
+                if (invalid || checking !== check || document.hidden) return false;
+                if (!/^[a-f0-9]{64}$/.test(current?.scope)) { cover(true); return false; }
+                if (current.scope !== recorder.scope) { invalidate(); return false; }
+                reveal();
+                return true;
+            }).catch(error => {
+                if (!invalid && checking === check) {
+                    if (error?.status === 401) invalidate();
+                    else cover(true);
+                }
+                return false;
+            }).finally(() => { if (checking === check) checking = null; });
+            checking = check;
+            return check;
+        }
+        // Only reads and already-returned answers may wait for revalidation.
+        // A failed pre-dispatch check always leaves sending to the user.
+        async function confirmed() {
+            if (await verify()) return !invalid;
+            return !invalid && paused ? confirmation : false;
         }
         function add(op) {
             if (invalid || !recorder || op?.scope !== recorder.scope || op.siteKey !== 'sun'
@@ -103,7 +149,7 @@
                     if (!Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= cursor || page === 19) throw new Error();
                     cursor = batch.nextCursor;
                 }
-                if (await verify() && pending.length) void recorder.flush().catch(() => {});
+                if (await confirmed() && pending.length) void recorder.flush().catch(() => {});
             } catch (error) {
                 if (error.status === 401 && !recorder) {
                     status('登录后可保存对话。');
@@ -115,7 +161,7 @@
         }
         const ready = init();
         function latest(stage) {
-            if (!recorder || invalid || incomplete) return null;
+            if (!recorder || invalid || incomplete || paused) return null;
             const tab = read(recentKey());
             if (validTopic(tab) && tab[0] === mode && (!stage || tab[2] === stage)) return tab;
             const records = [...rows.values()].filter(op => !stage || op.context.topic[2] === stage);
@@ -135,7 +181,7 @@
         }
         function open(topic) {
             active = null;
-            if (!recorder || invalid || incomplete || !validTopic(topic)) return [];
+            if (!recorder || invalid || incomplete || paused || !validTopic(topic)) return [];
             const key = keyFor(recorder.scope, topic);
             const local = read(key) || {};
             let turns = [];
@@ -157,7 +203,7 @@
                 ? [{ role: 'user', content: content.question }, content.reply] : [content.reply]);
         }
         function begin(kind, question) {
-            if (!active) return null;
+            if (!active || paused) return null;
             const ticket = { receipt: id(), operationId: id(), kind, question, parent: active.parent,
                 session: active.session, started: Date.now() };
             active.ticket = ticket;
@@ -201,7 +247,7 @@
             try {
                 if (Date.now() - ticket.started >= 600000 || !/^[a-f0-9]{32}$/.test(ticket.receipt)) throw new Error();
                 const result = await window.SunAI.ask('/api/ai/result', { receipt: ticket.receipt }).promise;
-                if (active !== current || !result?.answer || !(await verify())) throw new Error();
+                if (!result?.answer || !(await confirmed()) || active !== current) throw new Error();
                 const reply = convert(result, ticket.kind, ticket.question);
                 await commit(ticket, reply);
                 return [...question, reply];
@@ -213,11 +259,24 @@
             if (active) store(active.key, { ...read(active.key), draft: input.value });
         });
         window.addEventListener('bdfz:session-invalidated', invalidate);
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) void verify();
+        function suspend() {
+            checking = null;
+            if (recorder) cover();
+        }
+        function recheck() {
+            if (invalid || document.hidden || !recorder) return;
+            cover();
+            return verify();
+        }
+        retry.addEventListener('click', () => {
+            if (invalid) window.location.reload();
+            else recheck();
         });
-        window.addEventListener('pageshow', event => { if (event.persisted) void verify(); });
-        return { ready, verify, latest, open, begin, commit, recover, reset, abandon };
+        window.addEventListener('pagehide', suspend);
+        document.addEventListener('visibilitychange', () => document.hidden ? suspend() : recheck());
+        window.addEventListener('pageshow', event => { if (event.persisted) recheck(); });
+        window.addEventListener('focus', recheck);
+        return { ready, verify, confirmed, latest, open, begin, commit, recover, reset, abandon };
     }
     // Retry is safe only for a definitive pre-dispatch refusal.
     function canRetry(error) {

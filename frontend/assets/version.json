@@ -1,7 +1,12 @@
 {
-  "frontend_refactor_version": "2026.12.26-r53",
-  "updated_at": "2026-12-26",
+  "frontend_refactor_version": "2026.12.27-r54",
+  "updated_at": "2026-12-27",
   "history": [
+    {
+      "date": "2026-12-27",
+      "version": "2026.12.27-r54",
+      "summary": "回到教材检索或字典时，如果暂时无法核实账号，先隐藏对话和草稿。重新核实为原账号后恢复，不会重发问题。"
+    },
     {
       "date": "2026-12-26",
       "version": "2026.12.26-r53",

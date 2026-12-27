@@ -10,11 +10,14 @@ const account = 'b'.repeat(64);
 const clone = x => JSON.parse(JSON.stringify(x));
 
 function page({ owner = account, rows = [], tab = new Map(), mode = 'search', result, pending = [] } = {}) {
-    const window = new EventTarget(), document = new EventTarget(), input = new EventTarget(), status = {};
+    const window = new EventTarget(), document = new EventTarget(), input = new EventTarget();
+    const elements = {};
     let cleared = false;
     const reads = [];
     document.readyState = 'complete';
-    document.getElementById = () => status;
+    document.getElementById = id => elements[id] ||= Object.assign(new EventTarget(), { classList: {
+        add() { elements[id].hidden = true; }, remove() { elements[id].hidden = false; },
+    } });
     window.BdfzIdentity = {
         async createLearningRecorder({ siteKey }) {
             assert.equal(siteKey, 'sun');
@@ -46,8 +49,59 @@ function page({ owner = account, rows = [], tab = new Map(), mode = 'search', re
     const sessionStorage = { getItem: key => tab.get(key) ?? null, setItem: (k,v) => tab.set(k,v), removeItem: k => tab.delete(k) };
     vm.runInNewContext(source, { window, document, crypto, AbortSignal, sessionStorage });
     const dialog = window.SunDialog.attach(mode, input, () => { cleared = true; });
-    return { dialog, input, tab, rows, reads, window, switchOwner(value) { owner = value; }, cleared: () => cleared };
+    return { dialog, input, tab, rows, reads, window, document, elements, switchOwner(value) { owner = value; }, cleared: () => cleared };
 }
+
+test('an interrupted identity check covers both readers without dropping drafts or replaying AI', async () => {
+    for (const mode of ['search', 'dict']) {
+        const p = page({ mode });
+        await p.dialog.ready;
+        const key = [mode, ...topic.slice(1)];
+        p.dialog.open(key);
+        await p.dialog.commit(p.dialog.begin('chat', '上文'), reply('已保存'));
+        p.input.value = '未发送';
+        p.input.dispatchEvent(new Event('input'));
+        const api = p.window.BdfzIdentity.api;
+        p.window.BdfzIdentity.api = async () => { throw Object.assign(new Error(), { status: 503 }); };
+        p.document.hidden = true;
+        p.document.dispatchEvent(new Event('visibilitychange'));
+        assert.equal(p.elements.app.hidden, true);
+        p.document.hidden = false;
+        p.window.dispatchEvent(new Event('focus'));
+        assert.equal(await p.dialog.verify(), false);
+        assert.equal(p.dialog.begin('chat', '不应提交'), null);
+        assert.equal(p.cleared(), false);
+        assert.equal(p.elements['dialog-retry'].disabled, false);
+        p.window.BdfzIdentity.api = api;
+        p.elements['dialog-retry'].dispatchEvent(new Event('click'));
+        assert.equal(await p.dialog.verify(), true);
+        assert.equal(p.elements.app.hidden, false);
+        assert.equal(p.input.value, '未发送');
+        assert.equal(p.dialog.open(key).at(-1).content, '已保存');
+        assert.equal(p.rows.length, 1);
+        assert.deepEqual(p.reads, []);
+    }
+});
+
+test('a late check cannot uncover the previous account and a rejected session stays closed', async () => {
+    const p = page();
+    await p.dialog.ready;
+    p.dialog.open(topic);
+    let settle;
+    p.window.BdfzIdentity.api = () => new Promise(resolve => { settle = resolve; });
+    const old = p.dialog.verify();
+    await Promise.resolve();
+    p.window.dispatchEvent(new Event('pagehide'));
+    settle({ scope: account });
+    assert.equal(await old, false);
+    assert.equal(p.elements.app.hidden, true);
+    p.window.BdfzIdentity.api = async () => { throw Object.assign(new Error(), { status: 401 }); };
+    assert.equal(await p.dialog.verify(), false);
+    assert.equal(p.cleared(), true);
+    p.window.BdfzIdentity.api = async () => ({ scope: account });
+    assert.equal(await p.dialog.verify(), false);
+    assert.equal(p.elements.app.hidden, true);
+});
 
 test('full questions, answers and sources survive reload and a fresh login, drafts stay in the original tab', async () => {
     const p = page();
