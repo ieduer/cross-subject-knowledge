@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-28T06:07:35.998869+00:00",
-  "git_head": "8cbbff0e02ee7bf6be382222e6aa12efd9d0a145",
+  "generated_at": "2026-12-28T06:35:20.564145+00:00",
+  "git_head": "c26a5c9c27d95debd9f4a9d729ecf914c6ecb6f8",
   "frontend_version": "2026.12.27-r55",
   "source_of_truth": {
     "local_workspace": "authoritative",
@@ -115,14 +115,14 @@
     {
       "kind": "source",
       "logical_path": "frontend/index.html",
-      "size": 17629,
-      "sha256": "d5c6b8acc254ac57614a92aebbd42b52cd63954c952b3214d3b1511298aa6fbf"
+      "size": 17674,
+      "sha256": "4846efb74c5cbec7fe4494f5eff440b47d88e9f47b7c3d851adb11bced49eb6d"
     },
     {
       "kind": "source",
       "logical_path": "frontend/dict.html",
-      "size": 12806,
-      "sha256": "93d8c052ab4f1885e54a02c4524a6f1b0d0e7f483bc7963cd988fd33eaaaf970"
+      "size": 12851,
+      "sha256": "014be61b96f5e3bbeff2051d24d46b08d37b3dbaa85073061f2234e1b10e1d47"
     },
     {
       "kind": "source",
@@ -1488,7 +1488,7 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-12-28T06:05:54.764329+00:00",
+    "generated_at": "2026-12-28T06:07:35.998869+00:00",
     "git_head": "8cbbff0e02ee7bf6be382222e6aa12efd9d0a145",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [

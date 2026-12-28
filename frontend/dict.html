@@ -23,9 +23,10 @@
     <link rel="stylesheet" href="assets/style.css?v=20261227b">
     <link rel="stylesheet" href="assets/dict.css?v=20261031a">
 <style>
-    /* Only static labels and published reading material may remain visible. */
+    /* Keep the public navigation. Never show form values while checking the owner. */
     #app.hidden[inert] { display: block !important; visibility: hidden; }
-    #app.hidden[inert] > .header, #app.hidden[inert] .hero > h1 { visibility: visible; }
+    #app.hidden[inert] > .header { visibility: visible; }
+    #app.hidden[inert] > :not(.header) { display: none !important; }
   </style>
 </head>
 
