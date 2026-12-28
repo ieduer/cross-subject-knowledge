@@ -43,15 +43,17 @@
             if (invalid) return;
             if (!paused) confirmation = new Promise(resolve => { resume = resolve; });
             paused = true;
+            app.inert = true;
             app.classList.add('hidden');
-            notice.hidden = false;
-            message.textContent = failed ? '暂时无法核实账号。已隐藏对话和草稿，请稍后重试。' : '正在核实账号…';
+            notice.hidden = !failed;
+            message.textContent = failed ? '暂时无法核实账号。已隐藏对话和草稿，请稍后重试。' : '';
             retry.disabled = !failed;
         }
         function reveal() {
             if (invalid || !paused || document.hidden) return;
             paused = false;
             app.classList.remove('hidden');
+            app.inert = false;
             notice.hidden = true;
             resume(true);
         }
@@ -64,6 +66,7 @@
             recorder?.close();
             input.value = '';
             clearPage();
+            app.inert = false;
             app.classList.add('hidden');
             notice.hidden = false;
             message.textContent = '登录状态已变化，已隐藏本页对话。';
@@ -270,7 +273,21 @@
             if (active) store(active.key, { ...read(active.key), draft: input.value });
         });
         window.addEventListener('bdfz:session-invalidated', invalidate);
+        // Visibility, pageshow and focus can describe one return, even after a fast response.
+        let returnCheck;
+        function leaveWindow() { returnCheck = null; }
+        async function foreground() {
+          if (document.hidden || returnCheck) return returnCheck;
+          const read = recheck();
+          returnCheck = read;
+          try { await read; }
+          finally {
+            if (returnCheck === read && (!document.hasFocus?.() || !(recorder && !invalid && !paused))) leaveWindow();
+          }
+        }
+        window.addEventListener('blur', leaveWindow);
         function suspend() {
+            leaveWindow();
             checking = null;
             if (recorder) cover();
         }
@@ -284,9 +301,9 @@
             else recheck();
         });
         window.addEventListener('pagehide', suspend);
-        document.addEventListener('visibilitychange', () => document.hidden ? suspend() : recheck());
-        window.addEventListener('pageshow', event => { if (event.persisted) recheck(); });
-        window.addEventListener('focus', recheck);
+        document.addEventListener('visibilitychange', () => document.hidden ? suspend() : foreground());
+        window.addEventListener('pageshow', event => { if (event.persisted) foreground(); });
+        window.addEventListener('focus', foreground);
         return { ready, verify, confirmed, latest, open, begin, commit, recover, reset, abandon };
     }
     // Retry is safe only for a definitive pre-dispatch refusal.
