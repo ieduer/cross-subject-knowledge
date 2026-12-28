@@ -4048,7 +4048,30 @@ def _normalize_rerank_score(score: float) -> float:
     return 1.0 / (1.0 + math.exp(-value))
 
 
-def _rerank_precision_candidates(query_text: str, query_profile: dict, candidates: list[dict]) -> list[dict]:
+# Keep exact batches to preserve the cross-encoder's padding and score order.
+# Only public search uses this cache. Never keep raw queries or passage text.
+_SEARCH_BATCH_SCORES = {}
+_SEARCH_BATCH_LOCK = threading.Lock()
+
+
+def _search_batch_scores(model, pairs):
+    encoded = json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode()
+    key = (id(model), hashlib.sha256(encoded).digest())
+    with _SEARCH_BATCH_LOCK:
+        cached = _SEARCH_BATCH_SCORES.get(key)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+    scores = tuple(float(v) for v in model.predict(pairs, batch_size=8, show_progress_bar=False))
+    if len(scores) == len(pairs) and all(math.isfinite(v) for v in scores):
+        with _SEARCH_BATCH_LOCK:
+            _SEARCH_BATCH_SCORES.pop(key, None)
+            if len(_SEARCH_BATCH_SCORES) >= 256:
+                del _SEARCH_BATCH_SCORES[next(iter(_SEARCH_BATCH_SCORES))]
+            _SEARCH_BATCH_SCORES[key] = (time.monotonic() + 900, scores)
+    return scores
+
+
+def _rerank_precision_candidates(query_text: str, query_profile: dict, candidates: list[dict], *, public_search: bool = False) -> list[dict]:
     if not candidates:
         return []
     prepared = []
@@ -4098,7 +4121,10 @@ def _rerank_precision_candidates(query_text: str, query_profile: dict, candidate
                 )
                 for candidate in prepared[:RERANKER_MAX_CANDIDATES]
             ]
-            raw_scores = rerank_model.predict(pairs, batch_size=8, show_progress_bar=False)
+            raw_scores = (
+                _search_batch_scores(rerank_model, pairs) if public_search
+                else rerank_model.predict(pairs, batch_size=8, show_progress_bar=False)
+            )
             rerank_scores = [_normalize_rerank_score(score) for score in raw_scores] + [0.0] * max(0, len(prepared) - len(raw_scores))
         except Exception as e:
             print(f"Precision rerank failed: {e}", flush=True)
@@ -4498,7 +4524,7 @@ def _collect_hybrid_search_rows(
             _stable_sort_id(item.get("id")),
         )
     )
-    reranked = _rerank_precision_candidates(query, query_profile, candidates)
+    reranked = _rerank_precision_candidates(query, query_profile, candidates, public_search=True)
     reranked = _reorder_hybrid_search_rows(reranked, query_profile)
     for item in reranked:
         item["rank"] = -float(item.get("final_score", item.get("base_score", 0.0)))
