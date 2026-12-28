@@ -2594,6 +2594,14 @@ async function loadFreqChart() {
     } catch (e) { container.innerHTML = `<div class="loading">加载失败: ${e.message}</div>`; }
 }
 
+function searchChartTerm(_event, d) {
+    searchInput.value = d.term; doSearch(d.term);
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.querySelector('[data-view="search"]').classList.add('active');
+    document.getElementById('view-search').classList.add('active');
+}
+
 function renderFreqBars(container, data) {
     container.innerHTML = '';
     const W = Math.min(container.clientWidth, 700);
@@ -2654,13 +2662,7 @@ function renderFreqBars(container, data) {
         .attr('font-weight', '600')
         .attr('cursor', 'pointer')
         .text(d => d.term)
-        .on('click', (e, d) => {
-            searchInput.value = d.term; doSearch(d.term);
-            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-            document.querySelector('[data-view="search"]').classList.add('active');
-            document.getElementById('view-search').classList.add('active');
-        });
+        .on('click', searchChartTerm);
 }
 
 // ── Heatmap ──
@@ -2876,13 +2878,7 @@ function renderBreadth(container, concepts) {
         .attr('font-weight', '600')
         .attr('cursor', 'pointer')
         .text(d => d.term)
-        .on('click', (e, d) => {
-            searchInput.value = d.term; doSearch(d.term);
-            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-            document.querySelector('[data-view="search"]').classList.add('active');
-            document.getElementById('view-search').classList.add('active');
-        });
+        .on('click', searchChartTerm);
 }
 
 // ── Search Result Concept Subgraph ──────────────────────────────
