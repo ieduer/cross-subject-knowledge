@@ -165,7 +165,11 @@
                 }
                 if (await confirmed(true) && pending.length) void recorder.flush().catch(() => {});
             } catch (error) {
-                if (error.status === 401 && !recorder) {
+                if (error.status === 401 && recorder) {
+                    // History was refused after the initial scope check. End this
+                    // recorder before a focus event can check the stale scope again.
+                    invalidate();
+                } else if (error.status === 401) {
                     status('登录后可保存对话。');
                 } else {
                     incomplete = true;

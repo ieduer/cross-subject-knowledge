@@ -74,6 +74,27 @@ const context = '/api/learning-operations?context=1';
 const journal = '/api/learning-operations?siteKey=sun&limit=100&after=0';
 
 for (const mode of ['search', 'dict']) {
+    test(mode + ': an expired journal read stops later checks until reload', async () => {
+        const p = page({ mode });
+        const calls = [];
+        p.window.BdfzIdentity.api = async path => {
+            calls.push(path);
+            throw unavailable(401);
+        };
+        await p.dialog.ready;
+        p.window.dispatchEvent(new Event('focus'));
+        p.window.dispatchEvent(new Event('blur'));
+        p.window.dispatchEvent(new Event('focus'));
+        await tick();
+        assert.deepEqual(calls, [journal]);
+        assert.equal(p.cleared(), true);
+        assert.equal(p.elements.app.hidden, true);
+        assert.equal(p.elements['dialog-retry'].disabled, false);
+        assert.equal(await p.dialog.verify(), false);
+        assert.deepEqual(p.rows, []);
+        assert.deepEqual(p.reads, []);
+    });
+
     test(mode + ': recover one interrupted startup context without replaying the journal', async () => {
         for (const failure of [unavailable(), new TypeError('network'), new DOMException('timeout', 'TimeoutError')]) {
             const p = startup(mode, [failure, account]);
