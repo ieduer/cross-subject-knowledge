@@ -4048,10 +4048,50 @@ def _normalize_rerank_score(score: float) -> float:
     return 1.0 / (1.0 + math.exp(-value))
 
 
-# Keep exact batches to preserve the cross-encoder's padding and score order.
+# Cache by the original ordered input, independently of inference batching.
 # Only public search uses this cache. Never keep raw queries or passage text.
 _SEARCH_BATCH_SCORES = {}
 _SEARCH_BATCH_LOCK = threading.Lock()
+
+
+def _search_prediction_batches(model, pairs):
+    """Group similarly sized inputs, or keep predict's default eight-pair batches."""
+    tokenizer = getattr(model, "tokenizer", None)
+    if len(pairs) <= 8 or getattr(tokenizer, "padding_side", None) != "right":
+        return None
+    # Use predict's own truncation and padding settings. Changing padding mode on
+    # the shared tokenizer would also affect concurrent calls to predict.
+    try:
+        masks = tokenizer(pairs, padding=True, truncation=True)["attention_mask"]
+        lengths = [sum(mask) for mask in masks]
+    except (KeyError, TypeError, ValueError, NotImplementedError):
+        return None
+    if len(lengths) != len(pairs) or min(lengths) <= 0:
+        return None
+
+    # Every row pays for the longest sequence in its batch. Charge an extra
+    # ~70 token positions per CPU forward pass to avoid too many tiny batches.
+    setup = 70
+    original = sum(len(batch) * max(batch) + setup
+                   for batch in (lengths[i:i + 8] for i in range(0, len(lengths), 8)))
+    order = sorted(range(len(pairs)), key=lengths.__getitem__)
+    # Find the cheapest partition of the first 'end' sorted pairs, then
+    # backtrack to recover indices into the original, unmodified input.
+    plan = [(0, 0)]
+    for end, index in enumerate(order, 1):
+        plan.append(min(
+            (plan[start][0] + (end - start) * lengths[index] + setup, start)
+            for start in range(max(0, end - 8), end)
+        ))
+    if plan[-1][0] >= original:
+        return None
+    batches = []
+    end = len(order)
+    while end:
+        start = plan[end][1]
+        batches.append(order[start:end])
+        end = start
+    return batches[::-1]
 
 
 def _search_batch_scores(model, pairs):
@@ -4061,7 +4101,16 @@ def _search_batch_scores(model, pairs):
         cached = _SEARCH_BATCH_SCORES.get(key)
         if cached and cached[0] > time.monotonic():
             return cached[1]
-    scores = tuple(float(v) for v in model.predict(pairs, batch_size=8, show_progress_bar=False))
+    batches = _search_prediction_batches(model, pairs)
+    if batches:
+        restored = [0.0] * len(pairs)
+        for indices in batches:
+            raw = model.predict([pairs[i] for i in indices], batch_size=8, show_progress_bar=False)
+            for index, value in zip(indices, raw, strict=True):
+                restored[index] = float(value)
+        scores = tuple(restored)
+    else:
+        scores = tuple(float(v) for v in model.predict(pairs, batch_size=8, show_progress_bar=False))
     if len(scores) == len(pairs) and all(math.isfinite(v) for v in scores):
         with _SEARCH_BATCH_LOCK:
             _SEARCH_BATCH_SCORES.pop(key, None)
