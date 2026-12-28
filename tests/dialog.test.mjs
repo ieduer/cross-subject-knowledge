@@ -74,6 +74,110 @@ const context = '/api/learning-operations?context=1';
 const journal = '/api/learning-operations?siteKey=sun&limit=100&after=0';
 
 for (const mode of ['search', 'dict']) {
+    test(mode + ': a guest can save the next turn on the same page without importing guest content', async () => {
+        const p = page({ mode, owner: '' });
+        const localTopic = mode === 'dict' ? ['dict', '之', '', '', '', '', false] : topic;
+        await p.dialog.ready;
+        p.window.BdfzIdentity.getSession = async () => ({ authenticated: true });
+        assert.equal(p.dialog.open(localTopic).length, 0);
+        assert.equal(p.dialog.begin(mode, 'anonymous'), null);
+        p.input.value = 'new turn';
+        p.switchOwner(account);
+        p.window.dispatchEvent(new Event('focus'));
+        await tick();
+        assert.equal(p.input.value, 'new turn');
+        assert.equal(p.rows.length, 0);
+        assert.equal(await p.dialog.verify(), true);
+        const ticket = p.dialog.begin(mode, p.input.value);
+        assert.ok(ticket);
+        await Promise.all([p.dialog.commit(ticket, reply('done')), p.dialog.commit(ticket, reply('done'))]);
+        assert.equal(p.rows.length, 1);
+        assert.equal(p.rows[0].scope, account);
+        assert.equal(p.rows[0].operationId, ticket.operationId);
+        assert.equal(p.rows[0].content.question, 'new turn');
+        assert.equal(p.rows[0].parentOperationId, null);
+    });
+}
+
+test('a refused save waits for authentication and never flushes to a switched owner', async () => {
+    const p = page();
+    await p.dialog.ready;
+    const identity = p.window.BdfzIdentity;
+    let onState, checks = 0, flushes = 0;
+    const initial = identity.createLearningRecorder;
+    identity.createLearningRecorder = async options => {
+        onState = options.onState;
+        assert.equal(options.events, null);
+        const recorder = await initial(options);
+        recorder.flush = async () => { flushes++; };
+        return recorder;
+    };
+    const dialog = p.window.SunDialog.attach('search', p.input, () => {});
+    await dialog.ready;
+    const originalApi = identity.api;
+    identity.api = async (...args) => { checks++; return originalApi(...args); };
+    onState({ status: 'needs_attention', code: 'authentication_required' });
+    assert.equal(p.elements.app.hidden, true);
+    assert.equal(p.elements['dialog-retry'].disabled, false);
+    identity.getSession = async () => ({ authenticated: false });
+    assert.equal(await dialog.verify(), false);
+    assert.equal(checks, 0);
+    assert.equal(flushes, 0);
+    identity.getSession = async () => ({ authenticated: true });
+    p.switchOwner('f'.repeat(64));
+    assert.equal(await dialog.verify(), false);
+    assert.equal(checks, 1);
+    assert.equal(p.elements.app.hidden, true);
+    assert.equal(flushes, 0);
+    assert.equal(dialog.begin('chat', 'new'), null);
+});
+
+test('identity checks after suspension ignore an earlier guest login result', async () => {
+    const p = page({ owner: '' });
+    await p.dialog.ready;
+    p.dialog.open(topic);
+    let complete;
+    p.window.BdfzIdentity.getSession = () => new Promise(resolve => { complete = resolve; });
+    const old = p.dialog.verify();
+    p.window.dispatchEvent(new Event('pagehide'));
+    p.switchOwner(account);
+    p.window.BdfzIdentity.getSession = async () => ({ authenticated: true });
+    const resumed = await p.dialog.verify();
+    complete({ authenticated: true });
+    assert.equal(await old, false);
+    assert.equal(resumed, true);
+    assert.equal(p.rows.length, 0);
+    assert.ok(p.dialog.begin('chat', 'new'));
+});
+
+test('a guest who is still anonymous never opens a protected journal on return', async () => {
+    const p = page({ owner: '' });
+    await p.dialog.ready;
+    p.dialog.open(topic);
+    let protectedReads = 0;
+    p.window.BdfzIdentity.getSession = async () => ({ authenticated: false });
+    p.window.BdfzIdentity.createLearningRecorder = async () => { protectedReads++; throw unavailable(401); };
+    p.window.dispatchEvent(new Event('focus'));
+    await tick();
+    assert.equal(await p.dialog.verify(), true);
+    assert.equal(protectedReads, 0);
+    assert.equal(p.dialog.begin('chat', 'anonymous'), null);
+});
+
+test('an identity switch while upgrading a guest page refuses capture', async () => {
+    const p = page({ owner: '' });
+    await p.dialog.ready;
+    p.dialog.open(topic);
+    p.switchOwner(account);
+    p.window.BdfzIdentity.getSession = async () => ({ authenticated: true });
+    p.window.BdfzIdentity.api = async () => ({ scope: 'f'.repeat(64) });
+    assert.equal(await p.dialog.verify(), false);
+    assert.equal(p.cleared(), true);
+    assert.equal(p.dialog.begin('chat', 'private'), null);
+    assert.equal(p.rows.length, 0);
+});
+
+for (const mode of ['search', 'dict']) {
     test(mode + ': an expired journal read stops later checks until reload', async () => {
         const p = page({ mode });
         const calls = [];

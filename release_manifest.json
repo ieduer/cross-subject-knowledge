@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-28T11:09:38.138689+00:00",
-  "git_head": "618cfc8956830ee96ba2682bb2d7ea8159dccb3b",
+  "generated_at": "2026-12-28T11:28:11.377835+00:00",
+  "git_head": "e3d14f5853ee53c4dd1f740732a4d7bce1d50a0c",
   "frontend_version": "2026.12.27-r55",
   "source_of_truth": {
     "local_workspace": "authoritative",
@@ -115,14 +115,14 @@
     {
       "kind": "source",
       "logical_path": "frontend/index.html",
-      "size": 17675,
-      "sha256": "d97557f05b93d2fe7159dbad148c2db4d2f7f58a33add9b33216a2ea403f22d2"
+      "size": 17672,
+      "sha256": "8238c17d2bc0f3c7c0e5eef3a1f12d59ca9faa65f3bb4110941c9d0140cd1136"
     },
     {
       "kind": "source",
       "logical_path": "frontend/dict.html",
-      "size": 12852,
-      "sha256": "d275d1d9f96689bb574438c4131c91c8ae792d024a41a6316dbe460af1dbc0cd"
+      "size": 12849,
+      "sha256": "9f050f9f9f2b4fdf9cb92a1dd97937383254aef94c75871446e2d10485b8aab5"
     },
     {
       "kind": "source",
@@ -133,8 +133,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/dialog.js",
-      "size": 17076,
-      "sha256": "9b9145259f4fab3756ebdb92cf8267aa263bc7b19bfa0ac7add7966f5b2e9650"
+      "size": 24423,
+      "sha256": "d275ff2c2264f6edf76e318040e559e47ceefa300d7b94879f322266cd7a4a67"
     },
     {
       "kind": "source",
@@ -1488,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-12-28T06:35:20.564145+00:00",
-    "git_head": "c26a5c9c27d95debd9f4a9d729ecf914c6ecb6f8",
+    "generated_at": "2026-12-28T11:09:38.138689+00:00",
+    "git_head": "618cfc8956830ee96ba2682bb2d7ea8159dccb3b",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {

@@ -28,6 +28,12 @@
     function attach(mode, input, clearPage) {
         const rows = new Map();
         let recorder = null;
+        let guest = false;
+        let guestTopic = null;
+        let joining = null;
+        let waitingForLogin = false;
+        let sync = null;
+        let syncNeeded = false;
         let active = null;
         let invalid = false;
         let incomplete = false;
@@ -74,14 +80,120 @@
             retry.disabled = false;
             resume?.(false);
         }
+        function waitForOwner() {
+            if (invalid) return;
+            waitingForLogin = true;
+            syncNeeded = true;
+            cover(true);
+            message.textContent = '对话仍在本机。请登录原账号后重新核实，继续同步。';
+            retry.textContent = '重新核实并同步';
+        }
+        function makeRecorder() {
+            return window.BdfzIdentity.createLearningRecorder({
+                siteKey: 'sun',
+                // Every SUN reconnect and restored page must verify its owner first.
+                events: null,
+                online: () => !invalid && !paused && !waitingForLogin && !document.hidden
+                    && window.navigator?.onLine !== false,
+                onState: ({ status: result, code }) => {
+                    if (invalid) return;
+                    if (result === 'saved') syncNeeded = false;
+                    if (['saved_locally', 'offline', 'pending', 'needs_attention'].includes(result)) syncNeeded = true;
+                    if (result === 'needs_attention' && code === 'authentication_required') {
+                        checking = null;
+                        waitForOwner();
+                        return;
+                    }
+                    const labels = { saved: '对话已保存到当前账号。', saved_locally: '对话已暂存，正在同步。',
+                        storage_error: '对话未能保存，请先复制。', pending: '对话尚未同步，请保留本页。',
+                        needs_attention: '对话同步失败，请先复制。' };
+                    if (labels[result]) status(labels[result]);
+                },
+            });
+        }
+        // Keep the original operation, content, parent and ID. Only an explicit
+        // authentication refusal is recoverable here. Conflicts stay in review.
+        function resumeOutbox(owner) {
+            if (sync) return sync;
+            const current = () => owner === recorder && !invalid && !paused && !waitingForLogin
+                && !document.hidden && window.navigator?.onLine !== false;
+            const refused = row => row.state === 'review' && row.lastErrorCode === 'authentication_required'
+                && row.scope === owner.scope && row.siteKey === 'sun'
+                && row.operation?.scope === owner.scope && row.operation.siteKey === 'sun'
+                && row.operation.action === 'dialog.turn' && row.operation.resourceVersion === version
+                && row.operation.status === 'succeeded' && row.operation.actor === 'assistant'
+                && row.operation.schemaVersion === 'bdfz-learning-operation-v1' && !row.leaseUntil
+                && row.operation.operationId && row.key === owner.scope + ':sun:' + row.operation.operationId;
+            async function drain() {
+                if (!current()) return;
+                const pending = await owner.pending();
+                if (!current()) return;
+                if (!pending.length) { syncNeeded = false; return; }
+                if (pending.some(refused)) {
+                    const { createIndexedDbStore } = await import('https://my.bdfz.net/learning-recorder.js');
+                    const storage = createIndexedDbStore();
+                    const identity = await window.BdfzIdentity.api('/api/learning-operations?context=1',
+                        { signal: AbortSignal.timeout(8000) });
+                    if (!current()) return;
+                    if (identity?.scope !== owner.scope) { invalidate(); return; }
+                    if (identity.schemaVersion !== 'bdfz-learning-operation-v1') {
+                        status('同步服务版本已变化，原对话仍在本机。请保留本页。');
+                        return;
+                    }
+                    for (const row of await storage.list(owner.scope, 'sun')) {
+                        if (!current()) return;
+                        if (refused(row)) await storage.settle(row.key,
+                            { state: 'pending', attempts: 0, nextAttemptAt: 0, lastErrorCode: '' });
+                    }
+                }
+                if (current()) await owner.flush();
+            }
+            // Serialize review -> pending across tabs. The SDK still claims the
+            // row in IndexedDB and validates the server receipt before removal.
+            const locks = window.navigator?.locks;
+            sync = (locks ? locks.request('sun-dialog-outbox-v1', drain) : drain()).catch(error => {
+                if (!current()) return;
+                if (error?.status === 401) waitForOwner();
+                else status('对话仍在本机，暂时无法同步。请保留本页，稍后重试。');
+            }).finally(() => { sync = null; });
+            return sync;
+        }
+        // A guest page can become signed in without a navigation. Never adopt
+        // the previous transcript, a guest ticket, or a different owner's draft.
+        function joinGuest() {
+            if (joining) return joining;
+            if (!guest || invalid || document.hidden) return false;
+            const join = (async () => {
+                const session = await window.BdfzIdentity.getSession();
+                if (invalid || joining !== join || document.hidden) return false;
+                if (!session?.authenticated) return session?.authenticated === false;
+                const next = await makeRecorder();
+                if (invalid || joining !== join || document.hidden || !guest) { next.close(); return false; }
+                recorder = next;
+                guest = false;
+                syncNeeded = true;
+                return verify();
+            })().catch(() => {
+                if (!invalid && joining === join) status('暂时无法确认登录状态。请保留输入，稍后重试。');
+                return false;
+            }).finally(() => { if (joining === join) joining = null; });
+            joining = join;
+            return join;
+        }
         function verify(opening = false) {
             if (invalid) return false;
-            if (!recorder) return true;
+            if (!recorder) return guest ? joinGuest() : true;
             if (document.hidden) { cover(); return false; }
             if (checking) return checking;
             const read = () => window.BdfzIdentity.api('/api/learning-operations?context=1',
                 { signal: AbortSignal.timeout(opening ? 15000 : 8000) });
-            const check = Promise.resolve().then(read).catch(async error => {
+            const check = Promise.resolve().then(async () => {
+                if (waitingForLogin) {
+                    const session = await window.BdfzIdentity.getSession();
+                    if (!session?.authenticated || invalid || checking !== check || document.hidden) return null;
+                }
+                return read();
+            }).catch(async error => {
                 // Only the final startup context may be read again. Never replay
                 // journal loading, a foreground check or a request to send work.
                 const transient = error?.status === 408 || (error?.status >= 500 && error.retryable !== false)
@@ -93,13 +205,29 @@
                 return read();
             }).then(current => {
                 if (invalid || checking !== check || document.hidden) return false;
-                if (!/^[a-f0-9]{64}$/.test(current?.scope)) { cover(true); return false; }
+                if (!/^[a-f0-9]{64}$/.test(current?.scope)) {
+                    if (waitingForLogin) waitForOwner();
+                    else cover(true);
+                    return false;
+                }
                 if (current.scope !== recorder.scope) { invalidate(); return false; }
+                if (guestTopic && !active) {
+                    // Only new user actions are eligible. Never hydrate an old
+                    // conversation into a page that was opened anonymously.
+                    const topic = guestTopic;
+                    active = { topic, key: keyFor(recorder.scope, topic), session: id(), parent: '' };
+                    guestTopic = null;
+                    status('已登录。从下一条新对话开始保存。');
+                }
+                waitingForLogin = false;
+                retry.textContent = '重新核实';
                 reveal();
+                if (syncNeeded) void resumeOutbox(recorder);
                 return true;
             }).catch(error => {
                 if (!invalid && checking === check) {
-                    if (error?.status === 401) invalidate();
+                    if (waitingForLogin) waitForOwner();
+                    else if (error?.status === 401) invalidate();
                     else cover(true);
                 }
                 return false;
@@ -110,6 +238,7 @@
         // Only reads and already-returned answers may wait for revalidation.
         // A failed pre-dispatch check always leaves sending to the user.
         async function confirmed(opening = false) {
+            if (guest && !invalid) return true;
             if (await verify(opening)) return !invalid;
             return !invalid && paused ? confirmation : false;
         }
@@ -135,16 +264,7 @@
                 return;
             }
             try {
-                recorder = await window.BdfzIdentity.createLearningRecorder({
-                    siteKey: 'sun',
-                    onState: ({ status: result }) => {
-                        if (invalid) return;
-                        const labels = { saved: '对话已保存到当前账号。', saved_locally: '对话已暂存，正在同步。',
-                            storage_error: '对话未能保存，请先复制。', pending: '对话尚未同步，请保留本页。',
-                            needs_attention: '对话同步失败，请先复制。' };
-                        if (labels[result]) status(labels[result]);
-                    },
-                });
+                recorder = await makeRecorder();
                 if (invalid) { recorder.close(); return; }
                 // Load the local outbox first. A concurrent flush can only add a
                 // duplicate to the journal, never hide a just-completed turn.
@@ -163,13 +283,15 @@
                     if (!Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= cursor || page === 19) throw new Error();
                     cursor = batch.nextCursor;
                 }
-                if (await confirmed(true) && pending.length) void recorder.flush().catch(() => {});
+                syncNeeded = pending.length > 0;
+                await confirmed(true);
             } catch (error) {
                 if (error.status === 401 && recorder) {
                     // History was refused after the initial scope check. End this
                     // recorder before a focus event can check the stale scope again.
                     invalidate();
                 } else if (error.status === 401) {
+                    guest = true;
                     status('登录后可保存对话。');
                 } else {
                     incomplete = true;
@@ -199,6 +321,7 @@
         }
         function open(topic) {
             active = null;
+            guestTopic = guest && validTopic(topic) && topic[0] === mode ? topic : null;
             if (!recorder || invalid || incomplete || paused || !validTopic(topic)) return [];
             const key = keyFor(recorder.scope, topic);
             const local = read(key) || {};
@@ -221,7 +344,8 @@
                 ? [{ role: 'user', content: content.question }, content.reply] : [content.reply]);
         }
         function begin(kind, question) {
-            if (!active || paused) return null;
+            if (!active || invalid || paused || waitingForLogin) return null;
+            store(recentKey(), active.topic);
             const ticket = { receipt: id(), operationId: id(), kind, question, parent: active.parent,
                 session: active.session, started: Date.now() };
             active.ticket = ticket;
@@ -232,6 +356,7 @@
             if (!active || !ticket || invalid || !reply?.content || reply.isError) return;
             const current = active;
             if (current.ticket !== ticket || ticket.parent !== current.parent) return;
+            current.ticket = null;
             const operation = {
                 resourceVersion: version, sessionKey: ticket.session, operationId: ticket.operationId,
                 resourceKey: 'sun:' + mode + ':' + ticket.session, parentOperationId: ticket.parent || null,
@@ -246,9 +371,13 @@
                 current.session = ticket.session;
                 const local = read(current.key);
                 if (local?.ticket?.receipt === ticket.receipt) store(current.key, local.draft ? { draft: local.draft } : null);
-            } catch (_) { status('对话未能保存，请先复制。'); }
+            } catch (_) {
+                if (!invalid && active === current && !current.ticket) current.ticket = ticket;
+                if (!invalid) status('对话未能保存，请先复制。');
+            }
         }
         function reset() {
+            guestTopic = null;
             active = null;
         }
         function abandon(ticket) {
@@ -292,17 +421,23 @@
         window.addEventListener('blur', leaveWindow);
         function suspend() {
             leaveWindow();
+            joining = null;
             checking = null;
             if (recorder) cover();
         }
         function recheck() {
-            if (invalid || document.hidden || !recorder) return;
+            if (invalid || document.hidden) return;
+            if (guest) return joinGuest();
+            if (!recorder) return;
             cover();
             return verify();
         }
         retry.addEventListener('click', () => {
             if (invalid) window.location.reload();
             else recheck();
+        });
+        window.addEventListener('online', () => {
+            if (waitingForLogin || syncNeeded || guest) void recheck();
         });
         window.addEventListener('pagehide', suspend);
         document.addEventListener('visibilitychange', () => document.hidden ? suspend() : foreground());
