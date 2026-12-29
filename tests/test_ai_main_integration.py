@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import httpx
@@ -340,6 +341,55 @@ class MainIntegrationTests(unittest.IsolatedAsyncioTestCase):
         single = main._build_overview_prompt(dict(fake_overview_context("光合作用", phase="高中"), phase="高中"))
         self.assertNotIn(main.MERGED_STAGE_RULE, single)
         self.assertIn("「AI 高中教材」", single)
+
+    def test_skip_only_unreachable_fallback_scans(self):
+        with sqlite3.connect(":memory:") as con:
+            self.addCleanup(con.close)
+            con.row_factory = sqlite3.Row
+            con.execute("CREATE TABLE ai_synonyms(term, synonyms)")
+            con.execute("INSERT INTO ai_synonyms VALUES ('细胞', '{}')")
+            with (
+                patch.object(main, "_get_concept_catalog", return_value=(("能量", {}, True),)),
+                patch.object(main, "_derive_query_candidate_terms", return_value=["气泡"]) as derive,
+                patch.object(main, "_count_textbook_term_hits", return_value=0) as primary,
+                patch.object(main, "_count_supplemental_term_hits", return_value=1) as extra,
+            ):
+                for q, mode in (("能量", "concept"), ("细胞", "alias")):
+                    plan = main._analyze_search_query(con, q)
+                    self.assertEqual((plan["mode"], plan["fallback_terms"]), (mode, []))
+                for fn in (derive, primary, extra):
+                    fn.assert_not_called()
+                plan = main._analyze_search_query(con, "气泡")
+                self.assertTrue(plan["used_supplemental_fallback"])
+                for fn in (derive, primary, extra):
+                    self.assertEqual(fn.call_count, 1)
+
+    def test_search_filters_and_exact_excerpt(self):
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.row_factory = sqlite3.Row
+        con.execute("""CREATE TABLE chunks(id, content_id, subject, title, book_key, section,
+                     logical_page, text, source, year, category, phase)""")
+        con.executemany("INSERT INTO chunks VALUES (?, NULL, '物理', 'T', ?, 1, 1, ?, 'mineru', NULL, NULL, ?)", [
+            (1, "A", "机械能量", "初中"), (2, "B", "机械能量", "高中"),
+            (3, "A", "守恒", "高中"), (4, "A", "机械能量", "高中"),
+        ])
+        where, params = main._build_textbook_search_filters(scope_subject="物理", book_key="A", phase="高中")
+        with patch.object(main, "_is_supported_textbook_book", return_value=True):
+            rows = main._search_chunks_by_term(con, "能量", where_extra=where, filter_params=params,
+                                               candidate_limit=1, sort="relevance")
+        self.assertEqual([(row["id"], row["snippet"]) for row in rows], [(4, "机械<mark>能量</mark>")])
+
+    def test_supplemental_first_hit_keeps_original_priority(self):
+        page = main._normalize_supplemental_page_entry({
+            "subject": "化学", "section": 1, "title": "T", "text": "　溶  液\n与水 混合。 " * 4,
+        })
+        self.assertEqual(page["normalized_text"], "溶液与水混合" * 4)
+        plan = [{"term": "！"}, {"term": "溶 液", "basis": "alias"}, {"term": "水"}]
+        with patch.object(main, "_load_supplemental_textbook_pages", return_value=[page]):
+            rows = main._search_supplemental_textbook_pages("液体", plan)
+        self.assertEqual([(r["match_basis"], r["matched_term"], r["rank"]) for r in rows],
+                         [("alias", "溶液", -(420 - 24 + 4 * 18 + 2 * 3))])
 
     def test_search_without_stage_searches_each_stage_and_tags_results(self):
         """r49: one site. No 学段 = each 学段 searched on its own (as its old page did), merged, every hit tagged."""

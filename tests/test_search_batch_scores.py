@@ -13,11 +13,11 @@ class SearchBatchScores(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "backend/main.py"
         tree = ast.parse(path.read_text())
         helpers = [d for d in tree.body if getattr(d, 'name', '') in
-                   {'_search_prediction_batches', '_search_batch_scores'}]
+                   {'_search_prediction_batches', '_search_predict', '_search_batch_scores'}]
         self.cache = {}
         self.clock = Mock()
         self.clock.monotonic.return_value = 10
-        ns = dict(json=json, hashlib=hashlib, math=math, time=self.clock,
+        ns = dict(FAISS_AVAILABLE=False, json=json, hashlib=hashlib, math=math, time=self.clock,
                   _SEARCH_BATCH_SCORES=self.cache, _SEARCH_BATCH_LOCK=threading.Lock())
         exec(compile(ast.Module(body=helpers, type_ignores=[]), str(path), 'exec'), ns)
         self.score = ns['_search_batch_scores']

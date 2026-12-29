@@ -836,7 +836,7 @@ def _clean_query_text(query: str) -> str:
 
 
 def _compact_query_text(query: str) -> str:
-    return re.sub(r"\s+", "", _clean_query_text(query))
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", query or "")
 
 
 def _query_characters(query: str) -> list[str]:
@@ -1557,7 +1557,7 @@ def _normalize_supplemental_page_entry(entry: dict) -> dict | None:
     subject = str(entry.get("subject") or "").strip()
     title = str(entry.get("title") or "").strip()
     base_title = str(entry.get("base_title") or title).strip()
-    text = _normalize_text_line(entry.get("text"))
+    text = " ".join((entry.get("text") or "").split())
     if not subject or not title or len(text) < 20:
         return None
     try:
@@ -2160,7 +2160,10 @@ def _analyze_search_query(
     alias_matches.sort(key=lambda item: (-item["score"], -len(item["term"]), item["term"]))
 
     fallback_scored = []
-    for term in _derive_query_candidate_terms(clean_q):
+    # Concept and synonym matches exclude fallback terms from the plan.
+    # Do not scan the corpus for counts that cannot reach the response.
+    fallback_candidates = [] if concept_matches or alias_matches else _derive_query_candidate_terms(clean_q)
+    for term in fallback_candidates:
         textbook_hits = _count_textbook_term_hits(
             con,
             term,
@@ -2229,7 +2232,7 @@ def _analyze_search_query(
         add_retrieval_term(item["term"])
         for alias in item.get("aliases", [])[:3]:
             add_retrieval_term(alias)
-    plan_fallback_terms = fallback_scored[:QUERY_TERM_PLAN_LIMIT] if not concept_matches and not alias_matches else []
+    plan_fallback_terms = fallback_scored[:QUERY_TERM_PLAN_LIMIT]
     for item in plan_fallback_terms:
         add_retrieval_term(item["term"])
     add_retrieval_term(clean_q)
@@ -2401,7 +2404,8 @@ def _search_chunks_by_term(
     if not clean_term:
         return []
 
-    like_params = [clean_term, f"%{clean_term}%"] + filter_params + [candidate_limit]
+    # Filter out other stages and sources before reading each long passage.
+    like_params = [clean_term, *filter_params, f"%{clean_term}%", candidate_limit]
     like_rows = con.execute(
         f"""
         SELECT c.id, c.content_id, c.subject, c.title, c.book_key, c.section, c.logical_page,
@@ -2409,7 +2413,7 @@ def _search_chunks_by_term(
                c.text, c.source, c.year, c.category,
                -100.0 AS rank
         FROM chunks c
-        WHERE c.text LIKE ? {where_extra}
+        WHERE 1=1 {where_extra} AND c.text LIKE ?
         LIMIT ?
         """,
         like_params,
@@ -2485,6 +2489,8 @@ def _search_supplemental_textbook_pages(
     if not compact_query:
         return []
 
+    terms = [(i, _compact_query_text(item.get("term")), item.get("basis") or "fallback")
+             for i, item in enumerate(plan)]
     results = []
     for entry in _load_supplemental_textbook_pages():
         if entry.get("primary_bound") or not entry.get("supported", True):
@@ -2497,8 +2503,7 @@ def _search_supplemental_textbook_pages(
             continue
 
         matched = None
-        for priority, item in enumerate(plan):
-            compact_term = _compact_query_text(item.get("term"))
+        for priority, compact_term, basis in terms:
             if not compact_term:
                 continue
             hit_count = entry["normalized_text"].count(compact_term)
@@ -2507,7 +2512,7 @@ def _search_supplemental_textbook_pages(
             score = 420 - priority * 24 + min(90, hit_count * 18) + min(24, len(compact_term) * 3)
             matched = {
                 "term": compact_term,
-                "basis": item.get("basis") or "fallback",
+                "basis": basis,
                 "score": score,
                 "hit_count": hit_count,
             }
@@ -4094,6 +4099,47 @@ def _search_prediction_batches(model, pairs):
     return batches[::-1]
 
 
+def _search_cls_logits(net, inputs):
+    """The XLM-R classification head reads only the first token."""
+    mask = inputs["attention_mask"].bool()[:, None, None, :]
+    hidden = net.roberta.embeddings(input_ids=inputs["input_ids"])
+    layers = net.roberta.encoder.layer
+    for layer in layers[:-1]:
+        hidden = layer(hidden, attention_mask=mask)
+    # Keep full attention in every layer. After the final attention, output
+    # projection and the feed-forward network work independently per token.
+    last = layers[-1]
+    context = last.attention.self(hidden, attention_mask=mask)[0]
+    cls = last.attention.output(context[:, :1], hidden[:, :1])
+    return net.classifier(last.feed_forward_chunk(cls))
+
+
+def _search_predict(model, pairs):
+    # Only the pinned, unmodified CPU reranker uses this inference path.
+    # No hooks, global mode changes or patches to the shared chat model.
+    if FAISS_AVAILABLE and type(model) is CrossEncoder and RERANKER_NAME == "BAAI/bge-reranker-base":
+        import sentence_transformers
+        import torch
+        import transformers
+
+        net = model.model
+        if (
+            sentence_transformers.__version__ == "5.2.3"
+            and transformers.__version__ == "5.2.0"
+            and type(net) is transformers.XLMRobertaForSequenceClassification
+            and net.config.num_labels == 1 and not net.config.is_decoder
+            and net.config._attn_implementation == "sdpa"
+            and not net.training and net.device.type == "cpu" and net.dtype == torch.float32
+            and model.tokenizer.padding_side == "right"
+        ):
+            with torch.inference_mode():
+                inputs = model.tokenizer(pairs, padding=True, truncation=True, return_tensors="pt")
+                if set(inputs) == {"input_ids", "attention_mask"}:
+                    logits = _search_cls_logits(net, inputs)
+                    return model.activation_fn(logits)[:, 0].tolist()
+    return model.predict(pairs, batch_size=8, show_progress_bar=False)
+
+
 def _search_batch_scores(model, pairs):
     encoded = json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode()
     key = (id(model), hashlib.sha256(encoded).digest())
@@ -4105,7 +4151,7 @@ def _search_batch_scores(model, pairs):
     if batches:
         restored = [0.0] * len(pairs)
         for indices in batches:
-            raw = model.predict([pairs[i] for i in indices], batch_size=8, show_progress_bar=False)
+            raw = _search_predict(model, [pairs[i] for i in indices])
             for index, value in zip(indices, raw, strict=True):
                 restored[index] = float(value)
         scores = tuple(restored)

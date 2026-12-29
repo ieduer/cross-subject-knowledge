@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-28T12:25:23.641173+00:00",
-  "git_head": "0d4e19546f8544743629ffd5f3af6a265d0e6c2e",
+  "generated_at": "2026-12-29T00:20:15.851336+00:00",
+  "git_head": "4ab5a9d9531a90513977221fc24d34355e8bad45",
   "frontend_version": "2026.12.27-r55",
   "source_of_truth": {
     "local_workspace": "authoritative",
@@ -31,8 +31,8 @@
     {
       "kind": "source",
       "logical_path": "backend/main.py",
-      "size": 405293,
-      "sha256": "f13b26929953c8cb856c65c9ec0c7a5a1645b9b058839b95c02b37cf101ddc4c"
+      "size": 410892,
+      "sha256": "258e0792f0449cd13181d0a5856a1d0a722e83cc35c858c50875e48e8cdc8160"
     },
     {
       "kind": "source",
@@ -1488,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-12-28T11:28:11.377835+00:00",
-    "git_head": "e3d14f5853ee53c4dd1f740732a4d7bce1d50a0c",
+    "generated_at": "2026-12-28T12:25:23.641173+00:00",
+    "git_head": "0d4e19546f8544743629ffd5f3af6a265d0e6c2e",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {
