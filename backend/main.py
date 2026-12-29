@@ -4100,21 +4100,43 @@ def _search_prediction_batches(model, pairs):
 
 
 def _search_cls_logits(net, inputs):
-    """The XLM-R classification head reads only the first token."""
-    mask = inputs["attention_mask"].bool()[:, None, None, :]
-    hidden = net.roberta.embeddings(input_ids=inputs["input_ids"])
+    """Keep right-padded positions out of the CPU projections and feed-forward layers."""
+    import torch
+
+    valid = inputs["attention_mask"].bool()
+    lengths = valid.sum(dim=1)
+    if not valid[:, 0].all() or (valid[:, 1:] & ~valid[:, :-1]).any():
+        return net(**inputs).logits
+    # Embeddings still assign position ids separately for each original passage.
+    hidden = net.roberta.embeddings(input_ids=inputs["input_ids"])[valid]
+    sizes = lengths.tolist()
+    starts = lengths.cumsum(0) - lengths
     layers = net.roberta.encoder.layer
-    for layer in layers[:-1]:
-        hidden = layer(hidden, attention_mask=mask)
-    # Keep full attention in every layer. After the final attention, output
-    # projection and the feed-forward network work independently per token.
-    last = layers[-1]
-    context = last.attention.self(hidden, attention_mask=mask)[0]
-    cls = last.attention.output(context[:, :1], hidden[:, :1])
-    return net.classifier(last.feed_forward_chunk(cls))
+    for index, layer in enumerate(layers):
+        attn = layer.attention.self
+        final = index == len(layers) - 1
+        # The classifier reads only CLS. Each query still attends to every
+        # real key and value in its own passage, never to another passage.
+        residual = hidden.index_select(0, starts) if final else hidden
+        query = attn.query(residual).split(1 if final else sizes)
+        keys = attn.key(hidden).split(sizes)
+        values = attn.value(hidden).split(sizes)
+
+        def heads(x):
+            return x.view(1, x.size(0), -1, attn.attention_head_size).transpose(1, 2)
+
+        outputs = []
+        for q, k, v in zip(query, keys, values, strict=True):
+            context = torch.nn.functional.scaled_dot_product_attention(
+                heads(q), heads(k), heads(v), scale=attn.scaling
+            )
+            outputs.append(context.transpose(1, 2).reshape(q.shape))
+        attended = layer.attention.output(torch.cat(outputs), residual)
+        hidden = layer.feed_forward_chunk(attended)
+    return net.classifier(hidden[:, None, :])
 
 
-def _search_predict(model, pairs):
+def _search_packed_encoder(model):
     # Only the pinned, unmodified CPU reranker uses this inference path.
     # No hooks, global mode changes or patches to the shared chat model.
     if FAISS_AVAILABLE and type(model) is CrossEncoder and RERANKER_NAME == "BAAI/bge-reranker-base":
@@ -4132,11 +4154,20 @@ def _search_predict(model, pairs):
             and not net.training and net.device.type == "cpu" and net.dtype == torch.float32
             and model.tokenizer.padding_side == "right"
         ):
-            with torch.inference_mode():
-                inputs = model.tokenizer(pairs, padding=True, truncation=True, return_tensors="pt")
-                if set(inputs) == {"input_ids", "attention_mask"}:
-                    logits = _search_cls_logits(net, inputs)
-                    return model.activation_fn(logits)[:, 0].tolist()
+            return net
+    return None
+
+
+def _search_predict(model, pairs):
+    net = _search_packed_encoder(model)
+    if net is not None:
+        import torch
+
+        with torch.inference_mode():
+            inputs = model.tokenizer(pairs, padding=True, truncation=True, return_tensors="pt")
+            if set(inputs) == {"input_ids", "attention_mask"}:
+                logits = _search_cls_logits(net, inputs)
+                return model.activation_fn(logits)[:, 0].tolist()
     return model.predict(pairs, batch_size=8, show_progress_bar=False)
 
 
@@ -4148,6 +4179,16 @@ def _search_batch_scores(model, pairs):
         if cached and cached[0] > time.monotonic():
             return cached[1]
     batches = _search_prediction_batches(model, pairs)
+    if batches and _search_packed_encoder(model) is not None:
+        # With packed rows, adjacent short groups can share a forward pass.
+        # Keep each forward bounded by the original eight-pair maximum.
+        merged = []
+        for batch in batches:
+            if merged and len(merged[-1]) + len(batch) <= 8:
+                merged[-1].extend(batch)
+            else:
+                merged.append(batch[:])
+        batches = merged
     if batches:
         restored = [0.0] * len(pairs)
         for indices in batches:

@@ -13,7 +13,7 @@ class SearchBatchScores(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "backend/main.py"
         tree = ast.parse(path.read_text())
         helpers = [d for d in tree.body if getattr(d, 'name', '') in
-                   {'_search_prediction_batches', '_search_predict', '_search_batch_scores'}]
+                   {'_search_prediction_batches', '_search_packed_encoder', '_search_predict', '_search_batch_scores'}]
         self.cache = {}
         self.clock = Mock()
         self.clock.monotonic.return_value = 10
@@ -24,6 +24,24 @@ class SearchBatchScores(unittest.TestCase):
         self.model = Mock()
         self.model.predict.return_value = [1.0, -0.1]
         self.pairs = [('query', 'alpha'), ('query', 'beta')]
+
+    def test_packed_batches_keep_score_order_and_cap(self):
+        ns = self.score.__globals__
+        ns['_search_packed_encoder'] = lambda model: object()
+        ns['_search_prediction_batches'] = lambda model, pairs: [
+            [3, 2], [5, 4, 1], [6, 8, 0], [11], [7, 9, 10]
+        ]
+        batches = []
+
+        def predict(model, rows):
+            batches.append(len(rows))
+            return [int(row[1]) for row in rows]
+
+        ns['_search_predict'] = predict
+        pairs = [('q', str(i)) for i in range(12)]
+        self.assertEqual(self.score(self.model, pairs), tuple(range(12)))
+        self.assertEqual(self.score(self.model, pairs), tuple(range(12)))
+        self.assertEqual(batches, [8, 4])
 
     def test_key_and_expiry(self):
         for _ in range(2):
