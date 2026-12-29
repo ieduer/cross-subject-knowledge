@@ -619,8 +619,14 @@
         return new LibError('network', '读取 PDF 时网络中断，请重试。');
     }
 
+    // Keep the exact result in this document only. Hiding the search view
+    // before pushing the PDF URL can change the browser's saved position.
+    let searchReturn = null;
     async function openEdition(editionId, page, options) {
         options = options || {};
+        if (options.via === 'search' && currentView() === 'search') {
+            searchReturn = { trigger: options.trigger || document.activeElement, top: window.scrollY };
+        }
         activateView('pdf');
         ensurePdfBuilt();
         closeDocument();
@@ -1705,7 +1711,7 @@
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
                 event.preventDefault();
                 openEdition(result.edition_id, result.pdf_page, {
-                    push: true, query, via: 'search',
+                    push: true, query, via: 'search', trigger: event.currentTarget,
                     notice: result.legacy_content_revised ? '此页位置对应，现行版内容已修订。' : null,
                 });
             },
@@ -1816,17 +1822,26 @@
         if (view === 'pdf') { if (activateView('pdf')) enterPdf(true); return; }
         if (view === 'downloads') { if (activateView('downloads')) enterDownloads(true); return; }
         if (OTHER_VIEWS.indexOf(view) !== -1) { activateView(view); return; }
-        if (!view && (currentView() === 'pdf' || currentView() === 'downloads')) activateView('search');
+        if ((!view || view === 'search') && (currentView() === 'pdf' || currentView() === 'downloads')) activateView('search');
     }
 
     document.querySelectorAll('.nav-btn[data-view]').forEach(button => {
         button.addEventListener('click', () => {
             const name = button.dataset.view;
             if (name !== 'pdf') cancelRender();
+            if (name === 'search' && searchReturn) {
+                const { trigger, top } = searchReturn;
+                searchReturn = null;
+                requestAnimationFrame(() => {
+                    if (currentView() !== 'search' || !trigger?.getClientRects().length) return;
+                    trigger.focus({ preventScroll: true });
+                    window.scrollTo(0, top);
+                });
+            }
             if (silentNav) return;
             if (name === 'pdf') enterPdf(false);
             else if (name === 'downloads') enterDownloads(false);
-            else setUrl(name === 'search' ? {} : { view: name }, true);
+            else setUrl(name === 'search' ? { stage: pageStage() } : { view: name }, true);
         });
     });
 

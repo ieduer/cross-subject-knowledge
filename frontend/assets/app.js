@@ -598,6 +598,9 @@ function retryLastAIMessage() {
 function resetAIConversation() {
     // A new search is a new conversation: abort the in-flight request and
     // make sure its answer can never be rendered into the new one.
+    activeSearch?.controller.abort();
+    activeSearch = null;
+    document.getElementById('search-graph-section')?.remove();
     searchDialog.reset();
     aiConversationEpoch += 1;
     if (aiActiveRequest) {
@@ -827,10 +830,23 @@ async function loadBooks() {
 // Load books on page load
 const booksReady = loadBooks();
 
-// Re-search when filters change
-filterSort.addEventListener('change', () => { if (currentQuery) doSearch(currentQuery); });
-filterScope.addEventListener('change', () => { if (currentQuery) doSearch(currentQuery); });
-filterImages.addEventListener('change', () => { if (currentQuery) doSearch(currentQuery); });
+// Refilter the submitted term only. A different draft still needs Enter or
+// the search button, and the old evidence no longer matches these controls.
+function onSearchFilterChange() {
+    if (!currentQuery) return;
+    if (searchInput.value.trim() === currentQuery) return doSearch(currentQuery);
+    resetAIConversation();
+    currentQuery = '';
+    currentData = currentOverviewData = currentSubjectFilter = null;
+    renderStageSwitch();
+    aiPanel.classList.add('hidden');
+    relatedBarEl.classList.add('hidden');
+    queryAnalysisEl.classList.add('hidden');
+    evidenceToggleAllEl.hidden = true;
+    evidenceSummaryEl.textContent = '';
+    resultsEl.innerHTML = '<div role="status" class="loading">筛选条件已更新。请点击搜索或按回车提交关键词。</div>';
+}
+[filterSort, filterScope, filterImages].forEach(control => control.addEventListener('change', onSearchFilterChange));
 
 // ── Search ────────────────────────────────────────────────
 const searchInput = document.getElementById('search-input');
@@ -853,7 +869,9 @@ if (evidenceToggleAllEl) {
 }
 
 searchBtn.addEventListener('click', () => doSearch(searchInput.value));
-searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(searchInput.value); });
+searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.repeat) doSearch(searchInput.value);
+});
 // ── Dynamic Concept Carousel ──────────────────────────────
 const FALLBACK_CONCEPTS = ['光合作用', '丝绸之路', '勾股定理', '能量守恒', '欧姆定律', '蛋白质', '生态系统', '辛亥革命',
     '温室效应', '一次函数', '氧化还原', '文艺复兴', '光的折射', '自然选择', '化学方程式', '全球化', '函数', '电磁波'];
@@ -943,20 +961,32 @@ let currentQuery = '';
 let currentData = null;
 let currentOverviewData = null;
 let currentSubjectFilter = null;
+let activeSearch = null;
 
 async function doSearch(q, { subject = null, restore = false } = {}) {
     q = q.trim();
     if (!q) return;
+    const scopeValue = filterScope.value;
+    const sort = filterSort.value;
+    const topic = ['search', q, stageFilter, subject || '', scopeValue, sort, filterImages.checked];
+    // Only coalesce the same outstanding action. A later retry or explicit
+    // search after a restore must keep its own semantics.
+    const key = JSON.stringify([topic, restore]);
+    if (activeSearch?.key === key) return;
     currentQuery = q;
     currentSubjectFilter = subject || null;
     resetAIConversation();
+    const request = activeSearch = { key, controller: new AbortController() };
+    const { signal } = request.controller;
     currentData = null;
+    renderStageSwitch();
     setAIBusy(true, 'search');
     aiOverviewStage = stageFilter;
     renderAIStageNote();
     document.body.classList.add('has-search');
 
     resultsEl.innerHTML = '<div class="loading">检索中…</div>';
+    evidenceToggleAllEl.hidden = true;
     if (evidenceSummaryEl) evidenceSummaryEl.textContent = '';
     if (evidenceSectionEl) evidenceSectionEl.classList.remove('hidden');
     queryAnalysisEl.classList.add('hidden');
@@ -970,22 +1000,19 @@ async function doSearch(q, { subject = null, restore = false } = {}) {
     const params = new URLSearchParams({ q, limit: 100 });
     if (currentSubjectFilter) params.set('subject', currentSubjectFilter);
 
-    const scopeValue = filterScope.value;
     if (scopeValue.startsWith('subject:')) {
         params.set('scope_subject', scopeValue.slice('subject:'.length));
     } else if (scopeValue.startsWith('book:')) {
         params.set('book_key', scopeValue.slice('book:'.length));
     }
 
-    const sort = filterSort.value;
     if (sort && sort !== 'relevance') params.set('sort', sort);
 
     if (filterImages.checked) params.set('has_images', 'true');
     if (restore) params.set('restoring', 'true');
-    const topic = ['search', q, aiOverviewStage, currentSubjectFilter || '', scopeValue, sort, filterImages.checked];
 
     try {
-        const res = await fetch(`${API}/api/search?${params}`);
+        const res = await fetch(`${API}/api/search?${params}`, { signal });
         if (!res.ok) throw new Error('Search failed');
         const data = await res.json();
         if (epoch !== aiConversationEpoch) return;   // a newer search has started
@@ -995,6 +1022,7 @@ async function doSearch(q, { subject = null, restore = false } = {}) {
         }
         aiLocalDigest = buildLocalDigest(stageScopedData(data, aiOverviewStage));
         setAISearchStage('');
+        renderAIStageNote();
         renderResults(currentData);
         if (hasSearchResults()) {
             await searchDialog.ready;
@@ -1013,17 +1041,29 @@ async function doSearch(q, { subject = null, restore = false } = {}) {
             aiPanel.classList.add('hidden');
         }
         // Load related concepts
-        loadRelated(currentData, q);
+        loadRelated(currentData, q, signal);
         // Refresh trending after search (new query logged)
         setTimeout(() => loadTrending(), 500);
         // Show concept subgraph for the search term
-        loadSearchGraph(q);
+        loadSearchGraph(q, signal);
     } catch (e) {
         if (epoch !== aiConversationEpoch) return;
+        currentData = null;
+        renderStageSwitch();
+        evidenceToggleAllEl.hidden = true;
+        evidenceSummaryEl.textContent = '';
+        queryAnalysisEl.classList.add('hidden');
         setAISearchStage('');
         setAIBusy(false);
         if (aiPanel) aiPanel.classList.add('hidden');
-        resultsEl.innerHTML = `<div class="loading">搜索出错: ${escHtml(e.message)}</div>`;
+        resultsEl.innerHTML = '<div class="loading" role="alert">搜索未完成。<button type="button" class="view-page-btn">重新搜索</button></div>';
+        resultsEl.querySelector('button').addEventListener('click', () => {
+            const value = searchInput.value.trim();
+            if (!value) return searchInput.focus();
+            doSearch(value, value === q ? { subject, restore } : {});
+        });
+    } finally {
+        request.key = null;
     }
 }
 
@@ -1046,7 +1086,7 @@ Promise.all([searchDialog.ready, booksReady]).then(() => {
 });
 
 // ── Related Concepts ──────────────────────────────────────
-async function loadRelated(searchData, q) {
+async function loadRelated(searchData, q, signal) {
     try {
         const conceptCounts = new Map();
         const groups = Array.isArray(searchData?.groups) ? searchData.groups : [];
@@ -1065,10 +1105,11 @@ async function loadRelated(searchData, q) {
             .map(([term, count]) => ({ term, count }));
 
         if (data.length === 0) {
-            const res = await fetch(`${API}/api/related?q=${encodeURIComponent(q)}&limit=10`);
+            const res = await fetch(`${API}/api/related?q=${encodeURIComponent(q)}&limit=10`, { signal });
             data = await res.json();
         }
 
+        if (signal.aborted) return;
         if (data.length > 0) {
             relatedBarEl.innerHTML = `
                 <span class="related-label">🔗 相关概念：</span>
@@ -1086,7 +1127,7 @@ async function loadRelated(searchData, q) {
             relatedBarEl.classList.add('hidden');
         }
     } catch (e) {
-        relatedBarEl.classList.add('hidden');
+        if (!signal.aborted) relatedBarEl.classList.add('hidden');
     }
 }
 
@@ -1107,7 +1148,7 @@ function renderResultCard(r, subject, subjectBreadth, query, isExtra) {
                     <div class="result-snippet">${sanitizeSnippet(stripPageFurniture(r.snippet, true))}</div>
                     <div class="result-text">${renderText(stripPageFurniture(r.text), r.book_key)}</div>
                     ${r.page_url ? `<div class="result-actions">
-                        <button class="view-page-btn" title="${escAttr(pageTitle)}" aria-label="查看页图：${escAttr(pageTitle)}" onclick="event.stopPropagation(); openPageViewer('${escAttr(r.book_key)}', ${r.page_num}, ${r.total_pages})">
+                        <button class="view-page-btn" title="${escAttr(pageTitle)}" aria-label="查看页图：${escAttr(pageTitle)}" onclick="event.stopPropagation(); openPageViewer('${escAttr(r.book_key)}', ${r.page_num}, ${r.total_pages}, this)">
                             🖼 查看页图
                         </button>
                     </div>` : (String(r.book_key || '').startsWith('suppbook:') ? `<div class="result-actions">
@@ -1218,6 +1259,7 @@ function renderResults(data) {
     const counts = data.subject_counts || {};
     // Largest subject first; the same order is handed to the library decorator below.
     const groups = sortedResultGroups(data);
+    evidenceToggleAllEl.hidden = !groups.length;
     if (groups.length === 0) {
         if (evidenceSummaryEl) evidenceSummaryEl.textContent = '';
         const other = stageFilter && stageCounts(fullData)[''] > 0;
@@ -1458,10 +1500,10 @@ function pageRefTitle(item) {
     return `PDF 第 ${ref.pdf_page} 页 / 共 ${ref.pdf_pages} 页` + (ref.printed_label ? ` · 书页 p.${ref.printed_label}（已核对）` : '');
 }
 
-function openPageViewer(bookKey, page, totalPages) {
-    // Remove existing viewer
-    const existing = document.getElementById('page-viewer');
-    if (existing) existing.remove();
+let activePageViewer = null;
+function openPageViewer(bookKey, page, totalPages, trigger = document.activeElement) {
+    if (activePageViewer) closePageViewer();
+    document.getElementById('page-viewer')?.remove(); // previous fade-out
 
     const context = 4; // ±4 pages -> total up to 9 pages
     const startPage = Math.max(0, page - context);
@@ -1470,6 +1512,8 @@ function openPageViewer(bookKey, page, totalPages) {
 
     // Find the short_key from the API (we'll use the book_map loaded at startup if available)
     const viewer = document.createElement('div');
+    const state = activePageViewer = { viewer, trigger, controller: new AbortController() };
+    const { signal } = state.controller;
     viewer.id = 'page-viewer';
     viewer.className = 'page-viewer-overlay';
     viewer.innerHTML = `
@@ -1477,10 +1521,10 @@ function openPageViewer(bookKey, page, totalPages) {
             <div class="page-viewer-header">
                 <span class="page-viewer-title">加载中...</span>
                 <span class="page-viewer-page"></span>
-                <button class="page-viewer-close" onclick="closePageViewer()">✕</button>
+                <button class="page-viewer-close" aria-label="关闭页图" onclick="closePageViewer()">✕</button>
             </div>
             <div class="page-viewer-body">
-                <button class="page-nav-btn prev" onclick="pageViewerNav(-1)">‹</button>
+                <button class="page-nav-btn prev" aria-label="上一页" onclick="pageViewerNav(-1)">‹</button>
                 <div class="page-viewer-image-wrap">
                     <div class="page-viewer-loading">
                         <div class="page-loading-spinner"></div>
@@ -1488,7 +1532,7 @@ function openPageViewer(bookKey, page, totalPages) {
                     </div>
                     <img class="page-viewer-img" src="" alt="" style="display:none" />
                 </div>
-                <button class="page-nav-btn next" onclick="pageViewerNav(1)">›</button>
+                <button class="page-nav-btn next" aria-label="下一页" onclick="pageViewerNav(1)">›</button>
             </div>
             <div class="page-viewer-thumbnails"></div>
             <div class="page-viewer-footer">
@@ -1498,6 +1542,7 @@ function openPageViewer(bookKey, page, totalPages) {
     `;
     document.body.appendChild(viewer);
     document.body.style.overflow = 'hidden';
+    viewer.querySelector('.page-viewer-close').focus({ preventScroll: true });
 
     // Close on overlay click
     viewer.addEventListener('click', (e) => {
@@ -1505,12 +1550,11 @@ function openPageViewer(bookKey, page, totalPages) {
     });
 
     // Keyboard navigation
-    window._pageViewerKeyHandler = (e) => {
+    document.addEventListener('keydown', e => {
         if (e.key === 'Escape') closePageViewer();
         if (e.key === 'ArrowLeft') pageViewerNav(-1);
         if (e.key === 'ArrowRight') pageViewerNav(1);
-    };
-    document.addEventListener('keydown', window._pageViewerKeyHandler);
+    }, { signal });
 
     // Touch swipe support for mobile
     let touchStartX = 0, touchStartY = 0;
@@ -1529,14 +1573,14 @@ function openPageViewer(bookKey, page, totalPages) {
     }, { passive: true });
 
     // Fetch page data from API
-    fetch(`${API}/api/page-image?book_key=${encodeURIComponent(bookKey)}&page=${page}&context=${context}`)
+    fetch(`${API}/api/page-image?book_key=${encodeURIComponent(bookKey)}&page=${page}&context=${context}`, { signal })
         .then(r => {
             if (!r.ok) throw new Error(r.status === 404 ? '该页暂无页图' : '加载失败');
             return r.json();
         })
         .then(data => {
-            window._pageViewerData = data;
-            window._pageViewerIdx = Math.max(0, data.pages.findIndex(p => p.current));
+            if (signal.aborted) return;
+            state.data = data;
 
             // Update header
             viewer.querySelector('.page-viewer-title').textContent = data.title;
@@ -1544,16 +1588,17 @@ function openPageViewer(bookKey, page, totalPages) {
             // Build thumbnails (small renditions; the label is the PDF page)
             const thumbs = viewer.querySelector('.page-viewer-thumbnails');
             thumbs.innerHTML = data.pages.map((p, i) => `
-                <div class="page-thumb ${p.current ? 'active' : ''}" data-idx="${i}" onclick="pageViewerGo(${i})">
+                <button type="button" class="page-thumb" data-idx="${i}" onclick="pageViewerGo(${i})">
                     <img src="${escAttr(p.thumb_url || p.url)}" alt="PDF 第 ${Number(p.pdf_page) || ''} 页" loading="lazy" />
-                    <span>${Number(p.pdf_page) || ''}</span>
-                </div>
+                    <span aria-hidden="true">${Number(p.pdf_page) || ''}</span>
+                </button>
             `).join('');
 
             // Show current page
-            showPageViewerImage(window._pageViewerIdx);
+            showPageViewerImage(Math.max(0, data.pages.findIndex(p => p.current)));
         })
         .catch(e => {
+            if (signal.aborted) return;
             viewer.querySelector('.page-viewer-title').textContent = e && e.message ? e.message : '加载失败';
             const loading = viewer.querySelector('.page-viewer-loading');
             if (loading) loading.innerHTML = '<span>没有可显示的页图</span>';
@@ -1561,13 +1606,14 @@ function openPageViewer(bookKey, page, totalPages) {
 }
 
 function showPageViewerImage(idx) {
-    const data = window._pageViewerData;
+    const state = activePageViewer;
+    const data = state?.data;
     if (!data || idx < 0 || idx >= data.pages.length) return;
 
-    window._pageViewerIdx = idx;
+    clearTimeout(state.retry);
+    state.idx = idx;
     const page = data.pages[idx];
-    const viewer = document.getElementById('page-viewer');
-    if (!viewer) return;
+    const { viewer } = state;
 
     const img = viewer.querySelector('.page-viewer-img');
     const loading = viewer.querySelector('.page-viewer-loading');
@@ -1587,11 +1633,11 @@ function showPageViewerImage(idx) {
     // try again a few times before giving up.
     let attempts = 0;
     img.onerror = () => {
-        if (window._pageViewerIdx !== idx || !document.getElementById('page-viewer')) return;
+        if (activePageViewer !== state || state.idx !== idx) return;
         attempts += 1;
         if (attempts <= 3) {
-            setTimeout(() => {
-                if (window._pageViewerIdx === idx) img.src = page.url + (page.url.includes('?') ? '&' : '?') + 'retry=' + attempts;
+            state.retry = setTimeout(() => {
+                img.src = page.url + (page.url.includes('?') ? '&' : '?') + 'retry=' + attempts;
             }, 2500 * attempts);
             return;
         }
@@ -1624,6 +1670,8 @@ function showPageViewerImage(idx) {
     // Update thumbnail active state
     viewer.querySelectorAll('.page-thumb').forEach((t, i) => {
         t.classList.toggle('active', i === idx);
+        t.setAttribute('aria-current', i === idx ? 'page' : 'false');
+        if (i === idx) t.scrollIntoView({ block: 'nearest', inline: 'center' });
     });
 
     // Update nav button state
@@ -1640,7 +1688,7 @@ function showPageViewerImage(idx) {
 }
 
 function pageViewerNav(delta) {
-    const newIdx = (window._pageViewerIdx || 0) + delta;
+    const newIdx = (activePageViewer?.idx || 0) + delta;
     showPageViewerImage(newIdx);
 }
 
@@ -1649,16 +1697,15 @@ function pageViewerGo(idx) {
 }
 
 function closePageViewer() {
-    const viewer = document.getElementById('page-viewer');
-    if (viewer) {
-        viewer.classList.add('closing');
-        setTimeout(() => viewer.remove(), 200);
-    }
+    if (!activePageViewer) return;
+    const { viewer, trigger, controller, retry } = activePageViewer;
+    activePageViewer = null;
+    controller.abort();
+    clearTimeout(retry);
+    viewer.classList.add('closing');
+    setTimeout(() => viewer.remove(), 200);
     document.body.style.overflow = '';
-    if (window._pageViewerKeyHandler) {
-        document.removeEventListener('keydown', window._pageViewerKeyHandler);
-        delete window._pageViewerKeyHandler;
-    }
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
 }
 
 // ── Knowledge Graph ───────────────────────────────────────
@@ -2882,14 +2929,11 @@ function renderBreadth(container, concepts) {
 }
 
 // ── Search Result Concept Subgraph ──────────────────────────────
-async function loadSearchGraph(term) {
-    const existing = document.getElementById('search-graph-section');
-    if (existing) existing.remove();
-
+async function loadSearchGraph(term, signal) {
     try {
-        const res = await fetch(`${API}/api/graph/search?q=${encodeURIComponent(term)}`);
+        const res = await fetch(`${API}/api/graph/search?q=${encodeURIComponent(term)}`, { signal });
         const data = await res.json();
-        if (!data.nodes || data.nodes.length < 3) return;
+        if (signal.aborted || !data.nodes || data.nodes.length < 3) return;
 
         const section = document.createElement('details');
         section.id = 'search-graph-section';

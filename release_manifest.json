@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-29T02:08:17.637602+00:00",
-  "git_head": "574d9406060eab74e0272a44282a135d0090205d",
+  "generated_at": "2026-12-29T08:36:01.626998+00:00",
+  "git_head": "5ba5169a043e6d44bd10d11f34dc57b0411c3372",
   "frontend_version": "2026.12.27-r55",
   "source_of_truth": {
     "local_workspace": "authoritative",
@@ -115,8 +115,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/index.html",
-      "size": 17672,
-      "sha256": "8db48116690f09e90aeab7b7a509e42064f0259080b46deffdc960855d880ded"
+      "size": 17773,
+      "sha256": "94644dd64ac4885ee66fb4e73705a2cd395f4a7c231c72a50f821dc93e10ea9b"
     },
     {
       "kind": "source",
@@ -139,14 +139,14 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/app.js",
-      "size": 136211,
-      "sha256": "954da9c4b4131f4bde8062499346ee8e22e44732a8735f85c2d8a314a12735db"
+      "size": 138491,
+      "sha256": "5bd8f81ec53d981e852c348b81b0844ec15776db2b05ec16658955f0db1fb4b8"
     },
     {
       "kind": "source",
       "logical_path": "frontend/assets/style.css",
-      "size": 97250,
-      "sha256": "302a32d38d5102646575bfd80add07c60c476ee71cb418c215bad9be7f0a4324"
+      "size": 97178,
+      "sha256": "af4572b29de7de8bea47ae518239de171219590dcc63ad869f4e9272905af814"
     },
     {
       "kind": "source",
@@ -175,8 +175,8 @@
     {
       "kind": "source",
       "logical_path": "frontend/assets/library.js",
-      "size": 103959,
-      "sha256": "048ef46ae6137931a7f044ff534437156ef514b88207083a3f95b1731a028125"
+      "size": 104822,
+      "sha256": "12039a38948b65fabbc041187eba65b5c69ecb3115a9abcaee5ace91efb68a8b"
     },
     {
       "kind": "source",
@@ -1488,8 +1488,8 @@
     }
   ],
   "runtime_assets_carried_from": {
-    "generated_at": "2026-12-29T00:20:15.851336+00:00",
-    "git_head": "4ab5a9d9531a90513977221fc24d34355e8bad45",
+    "generated_at": "2026-12-29T02:08:17.637602+00:00",
+    "git_head": "574d9406060eab74e0272a44282a135d0090205d",
     "note": "runtime half not re-measured in this build; deploy_vps.sh verifies it on the VPS",
     "corrections": [
       {

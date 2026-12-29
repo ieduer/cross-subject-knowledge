@@ -3588,7 +3588,7 @@ mark {
     flex-direction: column;
     width: min(95vw, 900px);
     height: min(92vh, 850px);
-    background: var(--bg-card);
+    background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 16px;
     overflow: hidden;
@@ -3600,7 +3600,7 @@ mark {
     align-items: center;
     justify-content: space-between;
     padding: 14px 20px;
-    background: rgba(10, 10, 15, 0.6);
+    background: #fff;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }
@@ -3616,8 +3616,8 @@ mark {
 
 .page-viewer-page {
     font-size: 13px;
-    color: var(--accent-light);
-    background: rgba(108, 92, 231, 0.15);
+    color: #fff;
+    background: var(--accent);
     padding: 4px 12px;
     border-radius: 12px;
     font-weight: 600;
@@ -3639,8 +3639,8 @@ mark {
 }
 
 .page-viewer-close:hover {
-    color: #ff6b6b;
-    border-color: #ff6b6b;
+    color: #9b2c2c;
+    border-color: currentColor;
     background: rgba(255, 107, 107, 0.1);
 }
 
@@ -3701,7 +3701,7 @@ mark {
     background: rgba(10, 10, 15, 0.7);
     backdrop-filter: blur(8px);
     border: 1px solid var(--border);
-    color: var(--text);
+    color: #fff;
     width: 44px;
     height: 64px;
     font-size: 28px;
@@ -3723,7 +3723,7 @@ mark {
 }
 
 .page-nav-btn:hover:not(:disabled) {
-    background: rgba(108, 92, 231, 0.3);
+    background: var(--accent);
     border-color: var(--accent);
 }
 
@@ -3736,14 +3736,15 @@ mark {
     display: flex;
     gap: 8px;
     padding: 10px 16px;
-    background: rgba(10, 10, 15, 0.5);
+    background: #fff;
     border-top: 1px solid var(--border);
     overflow-x: auto;
     flex-shrink: 0;
-    justify-content: center;
+    justify-content: safe center;
 }
 
 .page-thumb {
+    background: transparent;
     flex-shrink: 0;
     cursor: pointer;
     text-align: center;
@@ -3758,8 +3759,8 @@ mark {
 }
 
 .page-thumb.active {
-    border-color: var(--accent-light);
-    background: rgba(108, 92, 231, 0.15);
+    border-color: var(--accent);
+    background: #eef4f2;
 }
 
 .page-thumb img {
@@ -3778,7 +3779,7 @@ mark {
 }
 
 .page-thumb.active span {
-    color: var(--accent-light);
+    color: var(--accent);
     font-weight: 600;
 }
 
